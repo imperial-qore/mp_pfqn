@@ -1,0 +1,8 @@
+*.a
+*.o
+*.d
+deps/
+bin/
+target/
+.idea/
+test_errors_*.log
