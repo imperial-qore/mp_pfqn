@@ -40,8 +40,50 @@ void printcompact(int*n,int R)
 #include "prob.h"
 int camarg_main(int argc, char** argv);
 
+/* --ld: load-dependent stations (MU section) by Buzen's convolution with
+ * load-dependent rates, cald/ linked in as one relocatable object whose only
+ * global symbol is its main, renamed cald_main.  A model with a MU section
+ * goes there without the flag (ca proper would refuse it); --ld also forces
+ * it on a load-independent model, the suite's independent cross-check of ca.
+ * The other arguments are handed over with argv[0] = "<argv[0]> --ld". */
+int cald_main(int argc, char** argv);
+#define LD_NONE (-1000)
+static int has_mu(const char* file)
+{
+	char tok[64]; int mu = 0;
+	FILE* f = fopen(file, "r");
+	if (!f) return 0;
+	while (fscanf(f, "%63s", tok) == 1) if (!strcmp(tok, "MU")) { mu = 1; break; }
+	fclose(f);
+	return mu;
+}
+static int ld_dispatch(int argc, char** argv)
+{
+	int i, n = 0, ld = 0, prob = 0;
+	const char* file = NULL;
+	for (i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--ld")) ld = 1;
+		else if (!strcmp(argv[i], "--prob")) prob = 1;
+		else if (argv[i][0] != '-') file = argv[i];
+	}
+	if (!ld && !prob && file && has_mu(file)) ld = 1;
+	if (!ld) return LD_NONE;
+	if (prob) { fprintf(stderr, "%s: --ld cannot be combined with --prob (no marginal solver takes load-dependent stations)\n", argv[0]); return 1; }
+	char** av = malloc((argc + 1) * sizeof(char*));
+	size_t l = strlen(argv[0]) + 6;
+	char* a0 = malloc(l);
+	snprintf(a0, l, "%s --ld", argv[0]);
+	av[n++] = a0;
+	for (i = 1; i < argc; i++) if (strcmp(argv[i], "--ld")) av[n++] = argv[i];
+	av[n] = NULL;
+	int rc = cald_main(n, av);
+	free(av); free(a0);
+	return rc;
+}
+
 int main(int argc, char**argv)
 {
+	{ int rc = ld_dispatch(argc, argv); if (rc != LD_NONE) return rc; }
 	{ int rc = prob_dispatch(argc, argv, camarg_main); if (rc != PROB_NONE) return rc; }
 	t0=CPUTIME;
 
@@ -64,6 +106,8 @@ int main(int argc, char**argv)
 		printf("  -q, --qlen       : Print only queue lengths, one per row\n");
 		printf("  -d, --exact    : Print all performance metrics in full exact precision (integer or rational)\n");
 		printf("  -h, --help       : Print this help message\n");
+		printf("  --prob           : Marginal queue-length probabilities (camarg)\n");
+		printf("  --ld             : Load-dependent stations (MU section), by convolution; automatic on a MU model\n");
 		return -1;
 	}
 	

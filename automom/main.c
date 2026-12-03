@@ -21,8 +21,8 @@
  * think times or a singular system, gmom -X on a singular system) or a
  * failure moves on to the next.  --race runs the first two at once when
  * their predictions are close and keeps the first to succeed.  Closed load-dependent models
- * are ranked among cald and the --lld modes of mom, comom, gcomom, gmom and
- * gmomb, each also with --mod (features_ld), cald last as the never-singular resort; models with open classes are refused; a fractional multiplicity
+ * are ranked among ca --ld and the --lld modes of mom, comom, gcomom, gmom and
+ * gmomb, each also with --mod (features_ld), ca --ld last as the never-singular resort; models with open classes are refused; a fractional multiplicity
  * (util.h qn_mult) only to mom, comom, gcomom and gmom/gmomb.
  *
  * -P (marginal queue-length distributions) ranks the marginal solvers
@@ -64,14 +64,14 @@ static const char* MNAME[NMARG] = { "ca_prob", "mom_prob", "gmom_prob", "gmomb_p
 static const char* MBIN[NMARG]  = { "ca", "mom", "gmom", "gmom", "gcomom" };
 static const bool MHAS_J[NMARG] = { false, false, true, true, true };
 
-/* closed load-dependent models: cald, or a fixed-rate solver with --lld
+/* closed load-dependent models: ca --ld, or a fixed-rate solver with --lld
  * (util/lld.h: limited load-dependent stations as a sum of fixed-rate models) */
 enum { L_CALD, L_MOM, L_COMOM, L_GCOMOM, L_GMOM, L_GMOMB,
        L_MOMMOD, L_COMOMMOD, L_GCOMOMMOD, L_GMOMMOD, L_GMOMBMOD, NLD };
 /* *_lld_mod: --lld --mod, each piece by the solver's multi-modular engine */
-static const char* LNAME[NLD] = { "cald", "mom_lld", "comom_lld", "gcomom_lld", "gmom_lld", "gmomb_lld",
+static const char* LNAME[NLD] = { "ca_ld", "mom_lld", "comom_lld", "gcomom_lld", "gmom_lld", "gmomb_lld",
                                   "mom_lld_mod", "comom_lld_mod", "gcomom_lld_mod", "gmom_lld_mod", "gmomb_lld_mod" };
-static const char* LBIN[NLD]  = { "cald", "mom", "comom", "gcomom", "gmom", "gmom",
+static const char* LBIN[NLD]  = { "ca", "mom", "comom", "gcomom", "gmom", "gmom",
                                   "mom", "comom", "gcomom", "gmom", "gmom" };
 static const bool LHAS_J[NLD] = { false, true, true, true, true, true, true, true, true, true, true };
 static bool l_mod(int s) { return s >= L_MOMMOD; }
@@ -109,12 +109,12 @@ static runspec spec_m(int s)
 
 /* gmom(b) --lld run with -X: a fixed-rate piece singular for gmom's basis
  * would go to exact interpolation over Q, far slower than the next
- * candidate (at worst cald, never singular) */
+ * candidate (at worst ca --ld, never singular) */
 static runspec spec_l(int s)
 {
 	runspec r = { LNAME[s], LBIN[s], { NULL }, LHAS_J[s] };
 	int n = 0;
-	if (s == L_CALD) return r;
+	if (s == L_CALD) { r.xa[n++] = "--ld"; return r; }   /* ca --ld (cald/) */
 	r.xa[n++] = "--lld";
 	if (l_mod(s)) r.xa[n++] = "--mod";
 	if (l_gmom(s)) r.xa[n++] = "-X";
@@ -315,7 +315,7 @@ static void features(qnmodel* q, feat* f)
  * (s_k - 1)), s_k the rate limit of station k, with demands L_kr/mu_k(s_k)
  * scaled to integers: its work is the number of pieces times the solver's W
  * on that model at N (an upper bound, the pieces have fewer jobs), at the
- * rational cost of its bit size.  cald convolves over the population
+ * rational cost of its bit size.  ca --ld convolves over the population
  * lattice: per load-dependent station (or replicated one, folded into a
  * load-dependent station) a sum over the sub-lattice of every point,
  * prod_r (N_r+1)(N_r+2)/2; per single-server station and the delay an
@@ -384,7 +384,7 @@ static void features_ld(qnmodel* q, feat* f)
 	free(g.L); free(g.Z); free(a); mpz_clear(D); mpz_clear(z);
 }
 
-/* cald has no -d; gmomb needs three classes */
+/* ca --ld has no -d; gmomb needs three classes */
 static bool allowed_l(const feat* f, int s, bool dbg)
 {
 	if (!isfinite(f->WL[s])) return false;
@@ -551,7 +551,7 @@ static void usage(const char* p)
 	printf("  --dry-run        print the choice and exit\n");
 	printf("  --solver NAME    run NAME (one of ca mom comom gcomom gmom gmomb mom_bin comom_bin mom_mod comom_mod;\n");
 	printf("                   gmomb is gmom --bmax R-1; with -P one of ca_prob mom_prob gmom_prob gmomb_prob gcomom_prob;\n");
-	printf("                   on a load-dependent model one of cald mom_lld comom_lld gcomom_lld gmom_lld gmomb_lld,\n");
+	printf("                   on a load-dependent model one of ca_ld mom_lld comom_lld gcomom_lld gmom_lld gmomb_lld,\n");
 	printf("                   or the --lld --mod ones: mom_lld_mod comom_lld_mod gcomom_lld_mod gmom_lld_mod gmomb_lld_mod)\n");
 	printf("  --race           run the two best candidates at once when the second's predicted cost is\n");
 	printf("                   within 3x of the first, keep the first to finish (stderr discarded)\n");
@@ -684,12 +684,12 @@ int main(int argc, char** argv)
 		if (force && n == 0) { fprintf(stderr, "automom: unknown solver %s for a load-dependent model\n", force); return 1; }
 		if (n == 0) { fprintf(stderr, "automom: no solver takes this load-dependent model with these flags\n"); return 1; }
 		for (int i = 0; i < n; i++) for (int j = i+1; j < n; j++) if (pt[ord[j]] < pt[ord[i]]) { int t = ord[i]; ord[i] = ord[j]; ord[j] = t; }
-		/* cald is never singular: keep it the last resort behind the --lld
+		/* ca --ld is never singular: keep it the last resort behind the --lld
 		 * solvers that decline a singular piece (gmom -X) or fail */
 		if (!force) {
 			int ic = -1; for (int i = 0; i < n; i++) if (ord[i] == L_CALD) ic = i;
 			if (ic > 0 && ic < n-1) { int t = ord[ic]; for (int i = ic; i < n-1; i++) ord[i] = ord[i+1]; ord[n-1] = t; }
-			if (ic == 0) n = 1;   /* cald predicted fastest: nothing to fall back to */
+			if (ic == 0) n = 1;   /* ca --ld predicted fastest: nothing to fall back to */
 		}
 		if (explain) {
 			fprintf(stderr, "automom: load-dependent, M=%d R=%d Ntot=%d, --lld: V=%d, %.0f fixed-rate solves\n", f.M, f.R, f.Ntot, f.V, f.pieces);

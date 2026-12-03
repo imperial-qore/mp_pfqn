@@ -82,20 +82,20 @@ Models with open classes are refused: no solver takes them since the MVA solvers
 
 ## Load-dependent models
 
-A closed model with a MU section is ranked among `cald` and the `--lld` modes of the fixed-rate
+A closed model with a MU section is ranked among `ca --ld` and the `--lld` modes of the fixed-rate
 solvers (`util/lld.h`: limited load-dependent stations as a sum of fixed-rate models, Casale,
 Harrison, Ong, Perf. Eval. 2021, Thm. 3). Candidates:
 
 | solver | W |
 |---|---|
-| cald | R prod_r (N_r+1) for the delay and each single-server station, plus prod_r (N_r+1)(N_r+2)/2 per load-dependent or replicated station (a sum over the sub-lattice of every point); times M+1 under `-q` (one table per station left out) |
+| ca --ld | R prod_r (N_r+1) for the delay and each single-server station, plus prod_r (N_r+1)(N_r+2)/2 per load-dependent or replicated station (a sum over the sub-lattice of every point); times M+1 under `-q` (one table per station left out) |
 | mom_lld, comom_lld, gcomom_lld, gmom_lld, gmomb_lld | P x the solver's W above on the fixed-rate model of the pieces (demands `L_kr / mu_k(s_k)`, scaled to integers), P the number of vectors `0 <= d <= N` with `|d| <= V = min(Nt, sum_k mi_k (s_k - 1))`, `s_k` the rate limit of station k |
 
 W on the pieces is taken at the full population N, an upper bound. The rational operation cost is
 the one above, with b the bit size of G of the fixed-rate model. `gmom_lld` and `gmomb_lld` run with
-`-X`: a piece singular for gmom's basis would otherwise go to exact interpolation over Q. `cald` is
+`-X`: a piece singular for gmom's basis would otherwise go to exact interpolation over Q. `ca --ld` is
 never singular and always runs last when an `--lld` candidate ranks above it; when it ranks first it
-runs alone. `-d` excludes it (it has no `-d`). The measured ordering agrees: `cald` on small models
+runs alone. `-d` excludes it (it has no `-d`). The measured ordering agrees: `ca --ld` on small models
 and where the limits cover the population (`V = Nt`, every population solved), `gcomom_lld` on
 `models/30_lld_multiserver.qn`, `32_lld_replicas.qn` (1.85 s against 0.21 s) and on 32 raised to 25
 jobs per class (127 s against 0.35 s). `--features` prints V, P and the W of each candidate.

@@ -4,14 +4,14 @@
 # Compares outputs between solvers (mom, comom, recal) with options -e, -l, -t, -q
 #
 # Model types are detected automatically:
-#   Standard closed     -> ca, recal, mom, comom, gcomom, automom, cald
-#   Closed + MU         -> cald, mom, comom, gmom, gcomom --lld, each also with --mod
+#   Standard closed     -> ca, recal, mom, comom, gcomom, automom, ca --ld
+#   Closed + MU         -> ca --ld, mom, comom, gmom, gcomom --lld, each also with --mod
 #                          (limited load-dependent stations as a sum of fixed-rate models), automom
 #   Mixed (LAMBDA)      -> skipped: no solver takes open classes since the MVA
 #                          solvers (mvamx, mvaldmx) were removed
 #   Closed, -P          -> marginal distributions: mom, comom, gmom, gcomom --prob,
 #                          each also with --mod, and mom --prob --safe, against ca --prob (camarg)
-#   Fractional mi       -> mom, comom, gcomom, gmom, automom, checked against cald
+#   Fractional mi       -> mom, comom, gcomom, gmom, automom, checked against ca --ld
 #                          on the load-dependent companion
 #                          model, rates t/(t+e-1) (see CLAUDE.md)
 #
@@ -52,10 +52,13 @@ CLOSED_OPTIONS=("-e" "-l" "-t" "-q" "-P")
 MARG_SOLVERS=("./bin/ca:--prob" "./bin/mom:--prob" "./bin/mom:--prob:--mod" "./bin/mom:--prob:--safe" "./bin/comom:--prob" "./bin/comom:--prob:--mod" "./bin/gmom:--prob" "./bin/gmom:--prob:--mod" "./bin/gcomom:--prob" "./bin/gcomom:--prob:--mod")
 
 # New solvers that also handle standard closed models (for parity checking)
-CALD_SOLVER="./bin/cald"
+# ca --ld (cald/): convolution with load-dependent rates, the exact oracle on
+# MU and fractional models and an independent cross-check of ca
+CALD_BIN="./bin/ca"
+CALD_SOLVER="./bin/ca:--ld"
 
 # Limited load-dependent stations on the fixed-rate solvers (util/lld.h),
-# checked against cald on every closed model with a MU section
+# checked against ca --ld on every closed model with a MU section
 LLD_SOLVERS=("./bin/mom:--lld" "./bin/comom:--lld" "./bin/gmom:--lld" "./bin/gcomom:--lld" "./bin/mom:--lld:--mod" "./bin/comom:--lld:--mod" "./bin/gmom:--lld:--mod" "./bin/gcomom:--lld:--mod")
 
 # Solvers that accept fractional multiplicities (qn_allow_rational_mi)
@@ -150,7 +153,7 @@ gmom_only_perturbs() {
 }
 
 # A cross-check solver that fails is reported, not dropped silently. These are
-# the exponential oracle (cald's G table), so a timeout is a SKIP: cald times
+# the exponential oracle (ca --ld's G table), so a timeout is a SKIP: ca --ld times
 # out on 10_diverse.
 cross_check() {
     if [ $1 -eq 0 ]; then
@@ -187,11 +190,11 @@ get_solvers_for_model() {
     fi
     case "$model_type" in
         closed)
-            # Standard closed: all original solvers, cross-checked by cald
+            # Standard closed: all original solvers, cross-checked by ca --ld
             echo "${CLOSED_SOLVERS[*]}"
             ;;
         closed_ld)
-            # Closed with MU: cald, and the fixed-rate solvers with --lld
+            # Closed with MU: ca --ld, and the fixed-rate solvers with --lld
             echo "$CALD_SOLVER ${LLD_SOLVERS[*]} ./bin/automom"
             ;;
         mixed|mixed_ld)
@@ -313,25 +316,25 @@ run_regression_test() {
     done
 
     # For standard closed models, also run new solvers for cross-validation.
-    # CALD solves the copies meaning of mi exactly
+    # ca --ld solves the copies meaning of mi exactly
     # (util/replicas.h), so they match on every closed model.
     if [ "$model_type" == "closed" ] && [ "$option" != "-P" ]; then
-        # CALD: cross-validate with existing solvers
-        if [ -f "$CALD_SOLVER" ] && solver_supports_option "$CALD_SOLVER" "$option"; then
-            timeout $TIMEOUT $CALD_SOLVER $option $model > /tmp/regression_cald_$$.txt 2>/dev/null
-            cross_check $? cald
+        # ca --ld: cross-validate with existing solvers
+        if [ -f "$CALD_BIN" ]; then
+            timeout $TIMEOUT $CALD_BIN --ld $option $model > /tmp/regression_ca_ld_$$.txt 2>/dev/null
+            cross_check $? ca_ld
         fi
     fi
 
-    # Fractional multiplicities: the exact oracle is cald
+    # Fractional multiplicities: the exact oracle is ca --ld
     # (-t, -q) on the equivalent load-dependent model.
     if [ "$model_type" == "closed_frac" ]; then
         local ld_model=/tmp/regression_ldcomp_$$.qn
         write_ld_companion "$model" "$ld_model"
-        for oracle in "$CALD_SOLVER"; do
-            local oname=$(basename $oracle)
-            if [ -f "$oracle" ] && solver_supports_option "$oracle" "$option"; then
-                timeout $TIMEOUT $oracle $option $ld_model > /tmp/regression_${oname}_$$.txt 2>/dev/null
+        for oracle in "$CALD_BIN"; do
+            local oname=ca_ld
+            if [ -f "$oracle" ]; then
+                timeout $TIMEOUT $oracle --ld $option $ld_model > /tmp/regression_${oname}_$$.txt 2>/dev/null
                 local oexit=$?
                 if [ $oexit -eq 0 ]; then
                     outputs+=("/tmp/regression_${oname}_$$.txt")

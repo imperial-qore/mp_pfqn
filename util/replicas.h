@@ -10,7 +10,7 @@
  * its copies.  A queue with c servers sharing one waiting line is written
  * with a MU section instead, rates min(n, c).
  *
- * cald and the former comomld and mvaldmx used to turn mi into the rates
+ * cald (now ca --ld) and the former comomld and mvaldmx used to turn mi into the rates
  * min(n, mi) of one multiserver queue, a different model.  They now go
  * through one of the two routines below and solve the copies model.
  *

@@ -10,7 +10,7 @@ The mp_pfqn library offers fast C solvers for product-form queueing networks usi
   - Generalized Method of Moments (gmom, divide-and-conquer, b=1) [9]
   - CoMoM with exact hybrid MVA/CoMoM fallback for singular models [5]
 - Load-dependent solvers:
-  - Convolution with load-dependent stations (`cald`, formerly GLD) [6]
+  - Convolution with load-dependent stations (`ca --ld`, automatic on a model with a MU section; formerly `cald`, GLD) [6]
   - Limited load-dependent stations on the fixed-rate solvers (`mom`, `comom`, `gmom`, `gcomom --lld`):
     the load-dependent normalizing constant as a short sum of fixed-rate ones [11]
 
@@ -92,7 +92,7 @@ Examples are available under the models/ folder.
 ./bin/comom --safe model.qn # CoMoM, exact even on singular (degenerate) models
 
 # Load-dependent solvers (closed networks with MU section)
-./bin/cald model.qn     # Convolution with load-dependent stations
+./bin/ca model.qn       # a MU model: convolution with load-dependent stations (ca --ld forces it)
 ./bin/gcomom --lld model.qn # Limited load-dependent stations as a sum of fixed-rate models (also mom, comom, gmom)
 ```
 
@@ -190,7 +190,7 @@ CoMoM supports the same command-line options as MoM (see table above), except `-
 
 `comom --safe` returns the exact `G(N)`, `X` and `Q` also for degenerate models whose CoMoM coefficient matrix is singular, where `bin/comom` errors out. It applies the hybrid MVA/CoMoM of [5], Appendix A, as a tiered exact orchestrator. See `comom/SAFE.md`. `mom --safe`, `gmom --safe` and `mom --prob --safe` (Tier 3 `camarg`) do the same on their own bases; see `mom/SAFE.md`, `comom/SAFE.md`, `gmom/SAFE.md` and `promom/SAFE.md`.
 
-`mom --lld`, `comom --lld`, `gmom --lld` and `gcomom --lld` solve closed models with limited load-dependent stations (a MU section whose rates of station k stay constant from `s_k` jobs on, e.g. a multi-server queue) exactly on the fixed-rate solver: by Theorem 3 of [11], `H(N) = sum_{|d| <= V} G_sigma(N-d) E(d)`, `G_sigma` the fixed-rate model with demands `L_kr / mu_k(s_k)` and `E(d)` a small load-dependent constant over `d < s`, `V = sum_k mi_k (s_k - 1)`. One fixed-rate solve per population `N-d`; `X` from the same solves and `Q` from the derivative of the sum, each term again a fixed-rate constant (`util/lld.h`). It pays off when the limits are small: on `models/32_lld_replicas.qn` raised to 25 jobs per class, `cald` takes 127 s and `gcomom --lld` 0.35 s, the same output. When the limits cover the population (`V >= N`) every population is solved and `cald` is faster. `--lld --mod` solves each piece by the solver's multi-modular engine instead (CRT per piece, the singular fallback interpolating per prime), with the engine's options (`--primebits`, `-W`, `--adaptive`, `--stats`, ...); it is the fast route for `gmom` on degenerate models.
+`mom --lld`, `comom --lld`, `gmom --lld` and `gcomom --lld` solve closed models with limited load-dependent stations (a MU section whose rates of station k stay constant from `s_k` jobs on, e.g. a multi-server queue) exactly on the fixed-rate solver: by Theorem 3 of [11], `H(N) = sum_{|d| <= V} G_sigma(N-d) E(d)`, `G_sigma` the fixed-rate model with demands `L_kr / mu_k(s_k)` and `E(d)` a small load-dependent constant over `d < s`, `V = sum_k mi_k (s_k - 1)`. One fixed-rate solve per population `N-d`; `X` from the same solves and `Q` from the derivative of the sum, each term again a fixed-rate constant (`util/lld.h`). It pays off when the limits are small: on `models/32_lld_replicas.qn` raised to 25 jobs per class, `ca --ld` takes 127 s and `gcomom --lld` 0.35 s, the same output. When the limits cover the population (`V >= N`) every population is solved and `ca --ld` is faster. `--lld --mod` solves each piece by the solver's multi-modular engine instead (CRT per piece, the singular fallback interpolating per prime), with the engine's options (`--primebits`, `-W`, `--adaptive`, `--stats`, ...); it is the fast route for `gmom` on degenerate models.
 
 #### Examples
 

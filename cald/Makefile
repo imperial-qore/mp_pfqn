@@ -12,10 +12,18 @@ GMPLAOBJS = ../gmpla/int_vec.o ../gmpla/int_mat.o
 
 RM = /bin/rm -f
 
-all: cald
+# No program of its own: bin/ca --ld (also any model with a MU section given to
+# ca).  Its objects, util and gmpla included, go into one relocatable object
+# with only cald_main (the main of main.c, renamed) left global; ca/Makefile
+# links it.
+all: cald_cli.o
 
-cald: $(OBJS) util
-	$(LD) $(OBJS) $(UTILOBJS) $(GMPLAOBJS) $(LDFLAGS) -o ../bin/cald
+main.o: CFLAGS += -Dmain=cald_main
+
+cald_cli.o: $(OBJS) util
+	ld -r -o cald_cli_all.o $(OBJS) $(UTILOBJS) $(GMPLAOBJS)
+	objcopy --keep-global-symbol=cald_main cald_cli_all.o $@
+	$(RM) cald_cli_all.o
 
 util: $(UTILOBJS)
 
@@ -23,4 +31,4 @@ util: $(UTILOBJS)
 include ../Makefile.deps
 
 clean:
-	$(RM) $(OBJS) $(DEPS)
+	$(RM) $(OBJS) $(DEPS) cald_cli.o

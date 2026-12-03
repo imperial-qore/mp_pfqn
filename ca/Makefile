@@ -16,8 +16,8 @@ RM = /bin/rm -f
 
 all: ca
 
-ca: ${OBJS} util ../camarg/camarg_cli.o
-	${LD} ${OBJS} ${GMPLAOBJS} ${UTILOBJS} ../camarg/camarg_cli.o -o ../bin/ca ${LDFLAGS} 
+ca: ${OBJS} util ../camarg/camarg_cli.o ../cald/cald_cli.o
+	${LD} ${OBJS} ${GMPLAOBJS} ${UTILOBJS} ../camarg/camarg_cli.o ../cald/cald_cli.o -o ../bin/ca ${LDFLAGS} 
 
 util:  ${UTILOBJS}
 
@@ -35,3 +35,8 @@ clean:
 .PHONY: ../camarg/camarg_cli.o
 ../camarg/camarg_cli.o:
 	$(MAKE) -C ../camarg camarg_cli.o
+
+# --ld: cald/ linked in as one relocatable object
+.PHONY: ../cald/cald_cli.o
+../cald/cald_cli.o:
+	$(MAKE) -C ../cald cald_cli.o

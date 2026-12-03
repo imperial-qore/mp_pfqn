@@ -65,7 +65,7 @@ int main(int argc, char **argv)
 	}
 
 	qnmodel *qn = readmodel(model_file);
-	qn_require_closed(qn, "cald", 1);
+	qn_require_closed(qn, argv[0], 1);
 	if (!log_output && !normconst_output && !normconst_g_output && !tput_output && !qlen_output)
 		printmodel(qn);
 
@@ -88,7 +88,7 @@ int main(int argc, char **argv)
 		cald_table(T, qn->L, qn->N, qn->mu, qn->Z, M, R, qn->Nt, -1);
 		mpq_t v, acc;
 		mpq_init(v); mpq_init(acc);
-		if (mpq_sgn(T[P-1]) == 0) { fprintf(stderr, "cald: G(N) = 0\n"); return 1; }
+		if (mpq_sgn(T[P-1]) == 0) { fprintf(stderr, "%s: G(N) = 0\n", argv[0]); return 1; }
 		if (tput_output) {
 			for (r = 0; r < R; r++) {
 				if (qn->N[r] > 0) mpq_div(v, T[P-1-stride[r]], T[P-1]); else mpq_set_ui(v, 0, 1);
@@ -154,7 +154,7 @@ int main(int argc, char **argv)
 		printf("%.15e\n", mpf_get_d(fval));
 		mpf_clear(fval);
 	} else {
-		printf("========== GLD Normalizing Constant ==========\n");
+		printf("========== Load-dependent convolution (ca --ld): Normalizing Constant ==========\n");
 		mpf_t fval;
 		mpf_init(fval);
 		mpf_set_q(fval, G);
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
 		printf("log(G) = %.15e\n", logG);
 		mpf_clear(fval);
 		t1 = CPUTIME;
-		printf("Elapsed time (GLD): %.6f s\n", t1 - t0);
+		printf("Elapsed time (ca --ld): %.6f s\n", t1 - t0);
 	}
 
 	mpq_clear(G);
