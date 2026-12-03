@@ -22,7 +22,7 @@
  * failure moves on to the next.  --race runs the first two at once when
  * their predictions are close and keeps the first to succeed.  Closed load-dependent models
  * are ranked among cald and the --lld modes of mom, comom, gcomom, gmom and
- * gmomb (features_ld), cald last as the never-singular resort; models with open classes are refused; a fractional multiplicity
+ * gmomb, each also with --mod (features_ld), cald last as the never-singular resort; models with open classes are refused; a fractional multiplicity
  * (util.h qn_mult) only to mom, comom, gcomom and gmom/gmomb.
  *
  * -P (marginal queue-length distributions) ranks the marginal solvers
@@ -66,13 +66,20 @@ static const bool MHAS_J[NMARG] = { false, false, true, true, true };
 
 /* closed load-dependent models: cald, or a fixed-rate solver with --lld
  * (util/lld.h: limited load-dependent stations as a sum of fixed-rate models) */
-enum { L_CALD, L_MOM, L_COMOM, L_GCOMOM, L_GMOM, L_GMOMB, NLD };
-static const char* LNAME[NLD] = { "cald", "mom_lld", "comom_lld", "gcomom_lld", "gmom_lld", "gmomb_lld" };
-static const char* LBIN[NLD]  = { "cald", "mom", "comom", "gcomom", "gmom", "gmom" };
-static const bool LHAS_J[NLD] = { false, true, true, true, true, true };
+enum { L_CALD, L_MOM, L_COMOM, L_GCOMOM, L_GMOM, L_GMOMB,
+       L_MOMMOD, L_COMOMMOD, L_GCOMOMMOD, L_GMOMMOD, L_GMOMBMOD, NLD };
+/* *_lld_mod: --lld --mod, each piece by the solver's multi-modular engine */
+static const char* LNAME[NLD] = { "cald", "mom_lld", "comom_lld", "gcomom_lld", "gmom_lld", "gmomb_lld",
+                                  "mom_lld_mod", "comom_lld_mod", "gcomom_lld_mod", "gmom_lld_mod", "gmomb_lld_mod" };
+static const char* LBIN[NLD]  = { "cald", "mom", "comom", "gcomom", "gmom", "gmom",
+                                  "mom", "comom", "gcomom", "gmom", "gmom" };
+static const bool LHAS_J[NLD] = { false, true, true, true, true, true, true, true, true, true, true };
+static bool l_mod(int s) { return s >= L_MOMMOD; }
+static bool l_gmom(int s) { return s == L_GMOM || s == L_GMOMB || s == L_GMOMMOD || s == L_GMOMBMOD; }
+static bool l_gmomb(int s) { return s == L_GMOMB || s == L_GMOMBMOD; }
 
 /* how to start one candidate: binary, extra arguments, whether it takes -j */
-typedef struct { const char* name; const char* bin; const char* xa[4]; bool hasj; } runspec;
+typedef struct { const char* name; const char* bin; const char* xa[6]; bool hasj; } runspec;
 static int GMOMB_B = 2;   /* R-1, set in main */
 static char GMOMB_S[16] = "2";
 static runspec spec_g(int s)
@@ -109,8 +116,9 @@ static runspec spec_l(int s)
 	int n = 0;
 	if (s == L_CALD) return r;
 	r.xa[n++] = "--lld";
-	if (s == L_GMOM || s == L_GMOMB) r.xa[n++] = "-X";
-	if (s == L_GMOMB) { r.xa[n++] = "--bmax"; r.xa[n++] = GMOMB_S; }
+	if (l_mod(s)) r.xa[n++] = "--mod";
+	if (l_gmom(s)) r.xa[n++] = "-X";
+	if (l_gmomb(s)) { r.xa[n++] = "--bmax"; r.xa[n++] = GMOMB_S; }
 	return r;
 }
 
@@ -230,6 +238,7 @@ typedef struct {
 	double WL[NLD];           /* load-dependent models: cald and the --lld solvers */
 	double caldq;             /* cald's extra factor for -q (one table per station left out) */
 	int V; double pieces;     /* --lld: limit sum and fixed-rate solves */
+	double np;                /* primes of a modular solve (61 bits each) */
 	double WP[NMARG];         /* the same for the marginal solvers (-P) */
 	long famsize;
 } feat;
@@ -280,6 +289,7 @@ static void features(qnmodel* q, feat* f)
 	f->W[S_GMOMB] = gmomb > 0 ? gmomb : INFINITY;
 	f->W[S_BINMOM] = binmom; f->W[S_BINCOMOM] = bincomom;
 	f->W[S_MOMMOD] = mom * np; f->W[S_COMOMMOD] = comom * np;
+	f->np = np;
 
 	/* marginal solvers: one run per station, Nt+1 lifted values per step.
 	 * camarg: a Buzen convolution over the lattice per station; promom: a
@@ -363,6 +373,12 @@ static void features_ld(qnmodel* q, feat* f)
 	f->WL[L_GCOMOM] = f->pieces * fs.W[S_GCOMOM];
 	f->WL[L_GMOM] = f->pieces * fs.W[S_GMOM];
 	f->WL[L_GMOMB] = f->pieces * fs.W[S_GMOMB];
+	/* --mod: word operations over every prime, as mom_mod/comom_mod */
+	f->WL[L_MOMMOD] = f->pieces * fs.W[S_MOMMOD];
+	f->WL[L_COMOMMOD] = f->pieces * fs.W[S_COMOMMOD];
+	f->WL[L_GCOMOMMOD] = f->pieces * fs.W[S_GCOMOM] * fs.np;
+	f->WL[L_GMOMMOD] = f->pieces * fs.W[S_GMOM] * fs.np;
+	f->WL[L_GMOMBMOD] = f->pieces * fs.W[S_GMOMB] * fs.np;
 	for (k = 0; k < M; k++) { for (r = 0; r < R; r++) mpz_clear(g.L[k][r]); free(g.L[k]); mpq_clear(a[k]); }
 	for (r = 0; r < R; r++) mpz_clear(g.Z[r]);
 	free(g.L); free(g.Z); free(a); mpz_clear(D); mpz_clear(z);
@@ -373,15 +389,17 @@ static bool allowed_l(const feat* f, int s, bool dbg)
 {
 	if (!isfinite(f->WL[s])) return false;
 	if (s == L_CALD) return !dbg;
-	return s != L_GMOMB || f->R >= 3;
+	return !l_gmomb(s) || f->R >= 3;
 }
 
 static double ratop(const feat* f);
 static double predict_l(const feat* f, int s, int threads, bool qflag)
 {
-	double t = fmax(f->WL[s], 1.0) * ratop(f);
+	/* the modular candidates count word operations over all primes */
+	double t = fmax(f->WL[s], 1.0) * (l_mod(s) ? 1.0 : ratop(f));
 	if (s == L_CALD && qflag) t *= f->caldq;
-	if (threads > 1 && (s == L_GCOMOM || s == L_GMOMB)) t /= threads;
+	/* primes in parallel (modular), sub-models of one level (gcomom, gmomb) */
+	if (threads > 1 && (l_mod(s) || s == L_GCOMOM || s == L_GMOMB)) t /= threads;
 	return t;
 }
 
@@ -447,7 +465,7 @@ static pid_t spawn(const runspec* rs, char** flags, int nflags, const char* jarg
 	char* av[40]; int n = 0;
 	av[n++] = (char*) rs->bin;
 	for (int i = 0; i < nflags; i++) av[n++] = flags[i];
-	for (int i = 0; i < 4 && rs->xa[i]; i++) av[n++] = (char*) rs->xa[i];
+	for (int i = 0; i < 6 && rs->xa[i]; i++) av[n++] = (char*) rs->xa[i];
 	if (jarg && rs->hasj) { av[n++] = "-j"; av[n++] = (char*) jarg; }
 	av[n++] = (char*) model; av[n] = NULL;
 	fflush(stdout); fflush(stderr);
@@ -533,7 +551,8 @@ static void usage(const char* p)
 	printf("  --dry-run        print the choice and exit\n");
 	printf("  --solver NAME    run NAME (one of ca mom comom gcomom gmom gmomb mom_bin comom_bin mom_mod comom_mod;\n");
 	printf("                   gmomb is gmom --bmax R-1; with -P one of ca_prob mom_prob gmom_prob gmomb_prob gcomom_prob;\n");
-	printf("                   on a load-dependent model one of cald mom_lld comom_lld gcomom_lld gmom_lld gmomb_lld)\n");
+	printf("                   on a load-dependent model one of cald mom_lld comom_lld gcomom_lld gmom_lld gmomb_lld,\n");
+	printf("                   or the --lld --mod ones: mom_lld_mod comom_lld_mod gcomom_lld_mod gmom_lld_mod gmomb_lld_mod)\n");
 	printf("  --race           run the two best candidates at once when the second's predicted cost is\n");
 	printf("                   within 3x of the first, keep the first to finish (stderr discarded)\n");
 	printf("  --features       print the cost features (W per solver, bit size of G)\n");
@@ -653,10 +672,14 @@ int main(int argc, char** argv)
 		bool qflag = false;
 		for (int z = 0; z < nf; z++) if (!strcmp(flags[z], "-q")) qflag = true;
 		int ord[NLD], n = 0; double pt[NLD];
+		/* the --lld --mod candidates run only on --solver: measured slower
+		 * than their rational --lld runs in 6 of 7 timings (a CRT per piece
+		 * on numbers that stay small), while their word-operation cost
+		 * predicts them 20-30x cheaper */
 		for (int s = 0; s < NLD; s++) {
 			pt[s] = allowed_l(&f, s, dbg) ? predict_l(&f, s, threads, qflag) : INFINITY;
 			if (force) { if (!strcmp(force, LNAME[s])) ord[n++] = s; }
-			else if (isfinite(pt[s])) ord[n++] = s;
+			else if (isfinite(pt[s]) && !l_mod(s)) ord[n++] = s;
 		}
 		if (force && n == 0) { fprintf(stderr, "automom: unknown solver %s for a load-dependent model\n", force); return 1; }
 		if (n == 0) { fprintf(stderr, "automom: no solver takes this load-dependent model with these flags\n"); return 1; }
@@ -671,8 +694,8 @@ int main(int argc, char** argv)
 		if (explain) {
 			fprintf(stderr, "automom: load-dependent, M=%d R=%d Ntot=%d, --lld: V=%d, %.0f fixed-rate solves\n", f.M, f.R, f.Ntot, f.V, f.pieces);
 			for (int s = 0; s < NLD; s++) {
-				if (isfinite(pt[s])) fprintf(stderr, "  %-10s cost %10.3g\n", LNAME[s], pt[s]);
-				else fprintf(stderr, "  %-10s %s\n", LNAME[s], isfinite(f.WL[s]) ? "not applicable (domain or flags)" : "not estimated");
+				if (isfinite(pt[s])) fprintf(stderr, "  %-14s cost %10.3g%s\n", LNAME[s], pt[s], l_mod(s) && !force ? "  (--solver only)" : "");
+				else fprintf(stderr, "  %-14s %s\n", LNAME[s], isfinite(f.WL[s]) ? "not applicable (domain or flags)" : "not estimated");
 			}
 			fprintf(stderr, "automom: running %s\n", LNAME[ord[0]]);
 		}
@@ -688,7 +711,7 @@ int main(int argc, char** argv)
 		}
 		for (int i = i0; i < n; i++) {
 			int s = ord[i];
-			int rc = (i < n-1) ? run_capture(&rs[s], flags, nf, jarg, file, s == L_GMOM || s == L_GMOMB)
+			int rc = (i < n-1) ? run_capture(&rs[s], flags, nf, jarg, file, l_gmom(s))
 			                   : run(&rs[s], flags, nf, jarg, file);
 			if (rc == 0) return 0;
 			if (i < n-1) fprintf(stderr, "automom: %s failed or declined (exit %d), trying %s\n", LNAME[s], rc, LNAME[ord[i+1]]);

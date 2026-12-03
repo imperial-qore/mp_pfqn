@@ -100,6 +100,15 @@ and where the limits cover the population (`V = Nt`, every population solved), `
 `models/30_lld_multiserver.qn`, `32_lld_replicas.qn` (1.85 s against 0.21 s) and on 32 raised to 25
 jobs per class (127 s against 0.35 s). `--features` prints V, P and the W of each candidate.
 
+The `--lld --mod` variants (`mom_lld_mod`, `comom_lld_mod`, `gcomom_lld_mod`, `gmom_lld_mod`,
+`gmomb_lld_mod`; W = P x the modular word operations over all primes, as `mom_mod`) are listed by
+`--explain` but run only on `--solver`. Their predicted cost is 20-30x below the rational `--lld`
+runs, yet they measured slower in 6 of 7 timings (gcomom on 32: 0.20 s rational, 0.81 s modular; on
+240 and 600 jobs: mom 0.84 s against 2.9 s, 0.40 s against 2.3 s): each piece pays its own prime
+search, modulus bound and CRT on numbers that stay small. Their use is gmom on degenerate models,
+where the singular fallback interpolates per prime (two set2 models: over 25 min rational, 97 s and
+58 s with `--mod`).
+
 ## Marginal distributions (`-P`)
 
 `-P` ranks the exact marginal solvers instead and passes `-P` on, so the
