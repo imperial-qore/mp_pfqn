@@ -397,6 +397,11 @@ void comommod_stats(long* primes, long* unlucky, unsigned long* modbits)
 	if (modbits) *modbits = S_MODBITS;
 }
 
+int comommod_solve_direct(qnmodel* q, mpq_t* out, void* ctx)
+{
+	return sg_direct(q, out, ctx);
+}
+
 int comommod_solve_tiered(qnmodel* q, mpq_t* out, char* tier, size_t tsz)
 {
 	sg_ops ops = { sg_direct, sg_interp_mod, NULL, " per prime" };

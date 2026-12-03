@@ -38,7 +38,13 @@
  *
  * Each solve goes through the host's exact path, singular fallback included
  * (util/singular.h: other class orders, merged stations or classes,
- * interpolation); -X fails instead.  The host supplies an sg_ops. */
+ * interpolation); -X fails instead.  The host supplies an sg_ops.
+ *
+ * --lld --mod: the same sum, each fixed-rate piece solved by the host's
+ * multi-modular engine (mom/comom: mommod/comommod, gmom/gcomom: their Z/p
+ * image through modimg/moddrv.c), so every piece is a CRT reconstruction
+ * and the singular fallback interpolates per prime.  E(d) and the sum stay
+ * exact rationals: they are small next to the pieces. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,7 +55,8 @@
 
 #define LLD_NONE (-1000)
 
-typedef struct {
+typedef struct lld_cfg lld_cfg;
+struct lld_cfg {
 	const char* name;        /* host solver, e.g. "mom" */
 	sg_solve_fn solve;       /* exact direct solve, util/singular.h contract */
 	sg_solve_fn interp;      /* tier-4 replacement (NULL: sg_interp_exact) */
@@ -58,7 +65,59 @@ typedef struct {
 	void (*config)(int threads, int no_perturb);
 	int takes_bmax;          /* --bmax B accepted and passed as ctx (int*) */
 	int min_classes;         /* the host refuses fewer classes (gmom: 2) */
-} lld_cfg;
+	const lld_cfg* mod;      /* the --mod counterpart (NULL: --lld refuses --mod) */
+	/* extra options (the engine's --primebits, -W, ...): 1 consumed, 0 not
+	 * an option of its own, -1 error (reported) */
+	int (*parse_opt)(int argc, char** argv, int* i);
+	void* ctx;               /* sg_ops ctx (NULL: &bmax under takes_bmax) */
+	void (*report)(void);    /* after the solves, e.g. --stats */
+	const char* usage_opts;  /* help lines for parse_opt's options */
+};
+
+/* Options of the mommod/comommod engines, as in mom --mod and comom --mod */
+typedef struct { int primebits, nwitness, use_bounded, denbits, stats; } lld_engopt;
+#define LLD_ENGOPT_INIT { 61, 0, 0, -1, 0 }
+#define LLD_ENGOPT_USAGE \
+	"  --primebits b  prime size in bits, 8..62 (default 61)\n" \
+	"  -B, -W n, --denbits n  bounded reconstruction, witness primes, denominator bound\n" \
+	"  --adaptive   stop when the reconstruction is stable instead of at the a-priori bound\n" \
+	"  --stats      primes, unlucky primes and modulus size on stderr\n"
+static inline int lld_engopt_parse(lld_engopt* e, int argc, char** argv, int* i, void (*apriori)(int))
+{
+	const char* a = argv[*i];
+	if (!strcmp(a, "--primebits") && *i+1 < argc) {
+		e->primebits = atoi(argv[++*i]);
+		if (e->primebits < 8 || e->primebits > 62) { fprintf(stderr, "prime bit size must be in [8,62]\n"); return -1; }
+		return 1;
+	}
+	if (!strcmp(a, "-B") || !strcmp(a, "--bounded")) { e->use_bounded = 1; if (e->nwitness == 0) e->nwitness = 1; return 1; }
+	if ((!strcmp(a, "-W") || !strcmp(a, "--witness")) && *i+1 < argc) { e->nwitness = atoi(argv[++*i]); return 1; }
+	if (!strcmp(a, "--denbits") && *i+1 < argc) { e->denbits = atoi(argv[++*i]); return 1; }
+	if (!strcmp(a, "--adaptive")) { apriori(0); return 1; }
+	if (!strcmp(a, "--stats")) { e->stats = 1; return 1; }
+	return 0;
+}
+
+/* Solve a one-class model by a host that needs two classes (gmom): add an
+ * empty class (no jobs, unit demands), which leaves every exported
+ * constant unchanged */
+static inline int lld_pad2(sg_solve_fn f, qnmodel* q, mpq_t* out, void* ctx)
+{
+	int M = q->M, k, rc;
+	qnmodel* w = sg_qn_new(2, M);
+	mpq_t* o = sg_mpq_arr(SG_NRES(w));
+	memcpy(w->mi, q->mi, M * sizeof(int)); w->mden = q->mden;
+	w->N[0] = q->N[0]; w->N[1] = 0; sg_qn_fix_nt(w);
+	mpz_set(w->Z[0], q->Z[0]);
+	for (k = 0; k < M; k++) { mpz_set(w->L[k][0], q->L[k][0]); mpz_set_ui(w->L[k][1], 1); }
+	rc = f(w, o, ctx);
+	if (rc == 0) {
+		mpq_set(out[0], o[0]); mpq_set(out[1], o[1]);
+		for (k = 0; k < M; k++) mpq_set(out[SG_IDX_GK(1,k,0)], o[SG_IDX_GK(2,k,0)]);
+	}
+	sg_mpq_arr_free(o, SG_NRES(w)); sg_qn_del(w);
+	return rc;
+}
 
 /* ---- the lattice {0 <= d <= N, |d| <= V} ---- */
 typedef struct {
@@ -337,12 +396,22 @@ static inline int lld_dispatch(const lld_cfg* cfg, int argc, char** argv)
 	int i, found = 0;
 	for (i = 1; i < argc; i++) if (!strcmp(argv[i], "--lld")) found = 1;
 	if (!found) return LLD_NONE;
+	for (i = 1; i < argc; i++) if (!strcmp(argv[i], "--mod")) {
+		if (!cfg->mod) { fprintf(stderr, "%s: --lld --mod is not available\n", cfg->name); return 1; }
+		cfg = cfg->mod;
+		break;
+	}
 	int lo = 0, eo = 0, go = 0, to = 0, qo = 0, dbg = 0, nop = 0, threads = 1, bmax = 1;
 	const char* file = NULL;
 	for (i = 1; i < argc; i++) {
 		const char* a = argv[i];
-		if (!strcmp(a, "--lld")) continue;
-		else if (!strcmp(a, "-l") || !strcmp(a, "--log"))  lo = 1;
+		if (!strcmp(a, "--lld") || !strcmp(a, "--mod")) continue;
+		if (cfg->parse_opt) {
+			int pr = cfg->parse_opt(argc, argv, &i);
+			if (pr < 0) return 1;
+			if (pr > 0) continue;
+		}
+		if (!strcmp(a, "-l") || !strcmp(a, "--log"))  lo = 1;
 		else if (!strcmp(a, "-e") || !strcmp(a, "--ex"))   eo = 1;
 		else if (!strcmp(a, "-g") || !strcmp(a, "--nc"))   go = 1;
 		else if (!strcmp(a, "-t") || !strcmp(a, "--tput")) to = 1;
@@ -354,7 +423,7 @@ static inline int lld_dispatch(const lld_cfg* cfg, int argc, char** argv)
 			bmax = atoi(argv[++i]);
 			if (bmax < 1) { fprintf(stderr, "%s --lld: --bmax must be >= 1\n", cfg->name); return 1; }
 		}
-		else if (!strcmp(a, "--prob") || !strcmp(a, "--safe") || !strcmp(a, "--mod") || !strcmp(a, "--bin")) {
+		else if (!strcmp(a, "--prob") || !strcmp(a, "--safe") || !strcmp(a, "--bin")) {
 			fprintf(stderr, "%s: --lld cannot be combined with %s\n", cfg->name, a); return 1;
 		}
 		else if (a[0] == '-') { fprintf(stderr, "%s --lld: unsupported option '%s'\n", cfg->name, a); return 1; }
@@ -367,6 +436,7 @@ static inline int lld_dispatch(const lld_cfg* cfg, int argc, char** argv)
 		printf("  Perf. Eval. 2021, Thm. 3), each solved exactly by %s; X and Q from the same\n", cfg->name);
 		printf("  solves.  One solve per population N-d, |d| <= sum_k mi_k (s_k - 1), s_k the\n");
 		printf("  rate limit of station k.  -d: exact rationals; -X: no singular fallback.\n");
+		if (cfg->usage_opts) printf("%s", cfg->usage_opts);
 		return -1;
 	}
 	qn_allow_rational_mi = 1;
@@ -377,11 +447,13 @@ static inline int lld_dispatch(const lld_cfg* cfg, int argc, char** argv)
 	if (q->R < cfg->min_classes) { fprintf(stderr, "%s --lld: %s requires at least %d classes\n", cfg->name, cfg->name, cfg->min_classes); return 1; }
 	sg_qn_fix_nt(q);
 	if (cfg->config) cfg->config(threads, nop);
-	sg_ops ops = { cfg->solve, cfg->interp, cfg->takes_bmax ? (void*) &bmax : NULL, cfg->interp_note ? cfg->interp_note : "" };
+	sg_ops ops = { cfg->solve, cfg->interp, cfg->ctx ? cfg->ctx : cfg->takes_bmax ? (void*) &bmax : NULL,
+	               cfg->interp_note ? cfg->interp_note : "" };
 	int M = q->M, R = q->R, k, r, ns, nf;
 	mpq_t* H = sg_mpq_arr(R+1);
 	mpq_t* Q = sg_mpq_arr(M*R);
 	if (lld_solve(cfg, q, &ops, !nop, H, Q, &ns, &nf)) return 1;
+	if (cfg->report) cfg->report();
 	fprintf(stderr, "%s --lld: %d fixed-rate solve%s%s\n", cfg->name, ns, ns == 1 ? "" : "s",
 	        nf ? " (some reduced exactly or solved by the singular fallback)" : "");
 	if (mpq_sgn(H[0]) == 0 && !eo && !go) {

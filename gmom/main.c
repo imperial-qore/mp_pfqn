@@ -831,27 +831,12 @@ int progmom_main(int argc, char** argv);
  * counterpart of gmom_image below): 0 solved, 1 singular under every class
  * order.  ctx points to Bmax.  Used by --lld. */
 #include "singular.h"
+#include "lld.h"
 static int gmom_sg_direct(qnmodel* q, mpq_t* out, void* ctx)
 {
 	int R = q->R, M = q->M, k, c, rc;
 	int bmax = ctx ? *(int*) ctx : 1;
-	if (R == 1) {
-		/* gmom takes two classes or more: add an empty one (no jobs, unit
-		 * demands), which leaves every exported constant unchanged */
-		qnmodel* w = sg_qn_new(2, M);
-		mpq_t* o = sg_mpq_arr(SG_NRES(w));
-		w->mi = memcpy(w->mi, q->mi, M * sizeof(int)); w->mden = q->mden;
-		w->N[0] = q->N[0]; w->N[1] = 0; sg_qn_fix_nt(w);
-		mpz_set(w->Z[0], q->Z[0]);
-		for (k = 0; k < M; k++) { mpz_set(w->L[k][0], q->L[k][0]); mpz_set_ui(w->L[k][1], 1); }
-		rc = gmom_sg_direct(w, o, ctx);
-		if (rc == 0) {
-			mpq_set(out[0], o[0]); mpq_set(out[1], o[1]);
-			for (k = 0; k < M; k++) mpq_set(out[SG_IDX_GK(1,k,0)], o[SG_IDX_GK(2,k,0)]);
-		}
-		sg_mpq_arr_free(o, SG_NRES(w)); sg_qn_del(w);
-		return rc;
-	}
+	if (R == 1) return lld_pad2(gmom_sg_direct, q, out, ctx);   /* gmom takes R >= 2 */
 	qnmodel copy = *q;
 	gmom_sol sol; memset(&sol, 0, sizeof sol);
 	GM_IMAGE_QN = &copy;
@@ -876,9 +861,27 @@ static int gmom_sg_direct(qnmodel* q, mpq_t* out, void* ctx)
 
 /* --lld: limited load-dependent stations as a sum of fixed-rate models, each
  * solved by this solver (util/lld.h) */
-#include "lld.h"
 static void gmom_lld_config(int threads, int no_perturb) { (void) no_perturb; NTHREADS = threads; }
-static const lld_cfg LLD_CFG = { "gmom", gmom_sg_direct, NULL, "", gmom_lld_config, 1, 1 };
+
+/* --lld --mod: each piece through gmom's Z/p image and the modular driver
+ * (modimg/moddrv.c), as gmom --mod solves a model */
+#include "moddrv.h"
+int gmom_image(qnmodel* q, zp_t p, zp_t* res, const mi_opts* o);
+static md_ctx LLD_MD; static int LLD_MD_INIT = 0;
+static void gmom_lld_md_init(void) { if (!LLD_MD_INIT) { md_init(&LLD_MD, gmom_image, "gmom --mod", 0); LLD_MD_INIT = 1; } }
+static int gmom_lld_mod_opt(int argc, char** argv, int* i) { gmom_lld_md_init(); return md_parse_opt(&LLD_MD, argc, argv, i); }
+static int gmom_lld_md_solve(qnmodel* q, mpq_t* out, void* ctx)
+{
+	gmom_lld_md_init();
+	if (q->R < 2) return lld_pad2(gmom_lld_md_solve, q, out, ctx);
+	return md_solve(q, out, &LLD_MD);
+}
+static void gmom_lld_mod_report(void) { if (LLD_MD.stats) md_report(&LLD_MD); }
+static const lld_cfg LLD_MOD = { "gmom --mod", gmom_lld_md_solve, NULL, "", NULL, 0, 1,
+                                 NULL, gmom_lld_mod_opt, NULL, gmom_lld_mod_report,
+                                 "  --bmax B     maximum branching factor, as in gmom (default 1)\n"
+                                 "  -j n, --primebits b, -W n, --adaptive, --stats   as in gmom --mod\n" };
+static const lld_cfg LLD_CFG = { "gmom", gmom_sg_direct, NULL, "", gmom_lld_config, 1, 1, &LLD_MOD };
 #endif
 
 int main(int argc, char** argv)

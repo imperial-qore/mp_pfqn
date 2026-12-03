@@ -27,7 +27,7 @@ mom: ${OBJS} util mmengine.o ../promom/promom_cli.o ../binmom/binmom_cli.o
 # blocksolve, mdecrease, qnm, ...), so they are linked into one relocatable
 # object whose symbols are all made local except the mmengine.h API.
 MMOBJS = ../mommod/cli.o ../mommod/engine.o ../mommod/globals.o ../mommod/blocksolve.o ../mommod/mdecrease.o ../mommod/exportres.o ../mommod/setupls.o
-MMAPI = mommod_main mommod_config mommod_stats mommod_solve_tiered mommod_interp
+MMAPI = mommod_main mommod_config mommod_stats mommod_solve_tiered mommod_interp mommod_solve_direct mommod_apriori
 
 .PHONY: mmobjs
 mmobjs:

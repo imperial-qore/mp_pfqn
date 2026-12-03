@@ -460,7 +460,24 @@ int binmom_main(int argc, char** argv);
  * solved by this solver (util/lld.h) */
 #include "lld.h"
 static void mom_lld_config(int threads, int no_perturb) { if (!no_perturb) mommod_config(threads, 61, 0, 0, 64); }
-static const lld_cfg LLD_CFG = { "mom", sg_direct, mommod_interp, " per prime", mom_lld_config, 0, 1 };
+/* --lld --mod: each piece through mommod's engine */
+static lld_engopt LLD_EO = LLD_ENGOPT_INIT;
+static int mom_lld_mod_opt(int argc, char** argv, int* i) { return lld_engopt_parse(&LLD_EO, argc, argv, i, mommod_apriori); }
+static void mom_lld_mod_config(int threads, int no_perturb)
+{
+	(void) no_perturb;
+	mommod_config(threads, LLD_EO.primebits, LLD_EO.nwitness, LLD_EO.use_bounded, LLD_EO.denbits < 0 ? 64 : LLD_EO.denbits);
+}
+static void mom_lld_mod_report(void)
+{
+	long p, u; unsigned long b;
+	if (!LLD_EO.stats) return;
+	mommod_stats(&p, &u, &b);
+	fprintf(stderr, "mom --mod --lld: %ld primes, %ld unlucky, last modulus %lu bits\n", p, u, b);
+}
+static const lld_cfg LLD_MOD = { "mom --mod", mommod_solve_direct, mommod_interp, " per prime", mom_lld_mod_config, 0, 1,
+                                 NULL, mom_lld_mod_opt, NULL, mom_lld_mod_report, LLD_ENGOPT_USAGE };
+static const lld_cfg LLD_CFG = { "mom", sg_direct, mommod_interp, " per prime", mom_lld_config, 0, 1, &LLD_MOD };
 
 int main(int argc, char**argv)
 {

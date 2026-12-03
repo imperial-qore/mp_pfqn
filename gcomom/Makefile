@@ -1,6 +1,6 @@
 CC = gcc
 LD = gcc
-CFLAGS = -g -O2 -fopenmp -I../deps/local/include -I. -I../gmpla/ -I../util/ -Wall
+CFLAGS = -g -O2 -fopenmp -I../deps/local/include -I. -I../gmpla/ -I../util/ -I../zpla/ -I../modimg/ -Wall
 LDFLAGS = -fopenmp -L../deps/local/lib -lgmp -lm -L. -L../lib/
 
 SRCS = main.c

@@ -5,8 +5,8 @@
 #
 # Model types are detected automatically:
 #   Standard closed     -> ca, recal, mom, comom, gcomom, automom, cald
-#   Closed + MU         -> cald, mom, comom, gmom, gcomom --lld (limited
-#                          load-dependent stations as a sum of fixed-rate models), automom
+#   Closed + MU         -> cald, mom, comom, gmom, gcomom --lld, each also with --mod
+#                          (limited load-dependent stations as a sum of fixed-rate models), automom
 #   Mixed (LAMBDA)      -> skipped: no solver takes open classes since the MVA
 #                          solvers (mvamx, mvaldmx) were removed
 #   Closed, -P          -> marginal distributions: mom, comom, gmom, gcomom --prob,
@@ -56,7 +56,7 @@ CALD_SOLVER="./bin/cald"
 
 # Limited load-dependent stations on the fixed-rate solvers (util/lld.h),
 # checked against cald on every closed model with a MU section
-LLD_SOLVERS=("./bin/mom:--lld" "./bin/comom:--lld" "./bin/gmom:--lld" "./bin/gcomom:--lld")
+LLD_SOLVERS=("./bin/mom:--lld" "./bin/comom:--lld" "./bin/gmom:--lld" "./bin/gcomom:--lld" "./bin/mom:--lld:--mod" "./bin/comom:--lld:--mod" "./bin/gmom:--lld:--mod" "./bin/gcomom:--lld:--mod")
 
 # Solvers that accept fractional multiplicities (qn_allow_rational_mi)
 FRAC_SOLVERS=("./bin/mom" "./bin/comom" "./bin/gcomom" "./bin/gcomom:--mod" "./bin/gmom" "./bin/gmom:--mod" "./bin/automom")

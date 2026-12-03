@@ -832,7 +832,24 @@ int progcomom_main(int argc, char** argv);
  * solved by this solver (util/lld.h) */
 #include "lld.h"
 static void gcomom_lld_config(int threads, int no_perturb) { (void) no_perturb; NTHREADS = threads; }
-static const lld_cfg LLD_CFG = { "gcomom", gcomom_solve, NULL, "", gcomom_lld_config, 0, 1 };
+/* --lld --mod: each piece through gcomom's Z/p image and the modular driver
+ * (modimg/moddrv.c), as gcomom --mod solves a model */
+#include "moddrv.h"
+int gcomom_image(qnmodel* q, zp_t p, zp_t* res, const mi_opts* o);
+static md_ctx LLD_MD; static int LLD_MD_INIT = 0;
+static void gcomom_lld_md_init(void) { if (!LLD_MD_INIT) { md_init(&LLD_MD, gcomom_image, "gcomom --mod", 0); LLD_MD_INIT = 1; } }
+static int gcomom_lld_mod_opt(int argc, char** argv, int* i)
+{
+	if (!strcmp(argv[*i], "--bmax")) return 0;   /* gmom's option: refused */
+	gcomom_lld_md_init();
+	return md_parse_opt(&LLD_MD, argc, argv, i);
+}
+static int gcomom_lld_md_solve(qnmodel* q, mpq_t* out, void* ctx) { (void) ctx; gcomom_lld_md_init(); return md_solve(q, out, &LLD_MD); }
+static void gcomom_lld_mod_report(void) { if (LLD_MD.stats) md_report(&LLD_MD); }
+static const lld_cfg LLD_MOD = { "gcomom --mod", gcomom_lld_md_solve, NULL, "", NULL, 0, 1,
+                                 NULL, gcomom_lld_mod_opt, NULL, gcomom_lld_mod_report,
+                                 "  -j n, --primebits b, -W n, --adaptive, --stats   as in gcomom --mod\n" };
+static const lld_cfg LLD_CFG = { "gcomom", gcomom_solve, NULL, "", gcomom_lld_config, 0, 1, &LLD_MOD };
 #endif
 
 int main(int argc, char** argv)

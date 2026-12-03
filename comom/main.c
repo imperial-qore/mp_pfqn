@@ -1764,7 +1764,24 @@ int procomom_main(int argc, char** argv);
  * solved by this solver (util/lld.h) */
 #include "lld.h"
 static void comom_lld_config(int threads, int no_perturb) { COMOM_THREADS = threads; if (!no_perturb) comommod_config(threads, 61, 0, 0, 0); }
-static const lld_cfg LLD_CFG = { "comom", comom_sg_direct, comommod_interp, " per prime", comom_lld_config, 0, 1 };
+/* --lld --mod: each piece through comommod's engine */
+static lld_engopt LLD_EO = LLD_ENGOPT_INIT;
+static int comom_lld_mod_opt(int argc, char** argv, int* i) { return lld_engopt_parse(&LLD_EO, argc, argv, i, comommod_apriori); }
+static void comom_lld_mod_config(int threads, int no_perturb)
+{
+	(void) no_perturb;
+	comommod_config(threads, LLD_EO.primebits, LLD_EO.nwitness, LLD_EO.use_bounded, LLD_EO.denbits < 0 ? 0 : LLD_EO.denbits);
+}
+static void comom_lld_mod_report(void)
+{
+	long p, u; unsigned long b;
+	if (!LLD_EO.stats) return;
+	comommod_stats(&p, &u, &b);
+	fprintf(stderr, "comom --mod --lld: %ld primes, %ld unlucky, last modulus %lu bits\n", p, u, b);
+}
+static const lld_cfg LLD_MOD = { "comom --mod", comommod_solve_direct, comommod_interp, " per prime", comom_lld_mod_config, 0, 1,
+                                 NULL, comom_lld_mod_opt, NULL, comom_lld_mod_report, LLD_ENGOPT_USAGE };
+static const lld_cfg LLD_CFG = { "comom", comom_sg_direct, comommod_interp, " per prime", comom_lld_config, 0, 1, &LLD_MOD };
 
 int main(int argc, char**argv)
 {

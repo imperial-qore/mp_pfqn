@@ -17,6 +17,9 @@ void mommod_stats(long* primes, long* unlucky, unsigned long* modbits);
 /* Exact exported constants of q (layout of util/singular.h) through every
  * tier: 0 solved, 1 every tier failed, 2 hard error already reported. */
 int mommod_solve_tiered(qnmodel* q, mpq_t* out, char* tier, size_t tsz);
+/* The direct solve alone (no tiers): 0 solved, 1 singular, 2 error; the
+ * util/singular.h callback contract (ctx is ignored).  Used by --lld --mod. */
+int mommod_solve_direct(qnmodel* q, mpq_t* out, void* ctx);
 /* Tier 4 alone: interpolation of the exact limit of a perturbation, per
  * prime.  Same contract; usable as sg_ops.interp (ctx is ignored). */
 int mommod_interp(qnmodel* q, mpq_t* out, void* ctx);

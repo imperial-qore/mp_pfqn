@@ -27,7 +27,7 @@ comom: ${OBJS} util ccengine.o ../procomom/procomom_cli.o ../bincomom/bincomom.o
 # one relocatable object whose symbols are all made local except the
 # ccengine.h API.
 CCOBJS = ../comommod/cli.o ../comommod/engine.o ../comommod/globals.o ../comommod/image.o ../comommod/setupls.o ../comommod/combs.o ../comommod/btf_decompose.o ../comommod/btf_solve.o
-CCAPI = comommod_main comommod_config comommod_stats comommod_solve_tiered comommod_interp
+CCAPI = comommod_main comommod_config comommod_stats comommod_solve_tiered comommod_interp comommod_solve_direct comommod_apriori
 
 .PHONY: ccobjs
 ccobjs:

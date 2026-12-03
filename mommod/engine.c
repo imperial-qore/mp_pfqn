@@ -588,6 +588,11 @@ void mommod_stats(long* primes, long* unlucky, unsigned long* modbits)
 	if (modbits) *modbits = S_MODBITS;
 }
 
+int mommod_solve_direct(qnmodel* q, mpq_t* out, void* ctx)
+{
+	return sg_direct(q, out, ctx);
+}
+
 int mommod_solve_tiered(qnmodel* q, mpq_t* out, char* tier, size_t tsz)
 {
 	return solve_tiered(q, out, tier, tsz);
