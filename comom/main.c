@@ -83,6 +83,96 @@ static void b1_times_g(mpq_vec_t b, LS* linsys, mpq_vec_t g, int nr, long int ca
 	}
 }
 
+/* Factorize, once per class, the reachable sub-system used when some combos
+ * are impossible (see LS.sub_*).  Same pivoting as the per-step elimination
+ * it replaces (first nonzero in the column), so the solution is identical. */
+static void sub_factorize(LS* linsys, combsrep* Dn, int r, long int cardGk, bool debug_output)
+{
+	int M = qnm->M, d, s;
+	int* combo_possible = (int*)calloc(Dn->card, sizeof(int));
+	int n_possible = 0, has_impossible = 0;
+	for (d = 0; d < Dn->card; d++) {
+		int is_imp = 0;
+		for (s = 0; s <= r-2; s++)
+			if (Dn->combs[d][s] > qnm->N[s]) { is_imp = 1; break; }
+		combo_possible[d] = !is_imp;
+		if (is_imp) has_impossible = 1; else n_possible++;
+	}
+	linsys->sub_combo_possible = combo_possible;
+	if (!has_impossible) { linsys->sub_state = 2; return; }
+
+	int n_poss_Gk = n_possible * M;
+	int* col_map = (int*)calloc(n_poss_Gk > 0 ? n_poss_Gk : 1, sizeof(int));
+	int ci = 0;
+	for (d = 0; d < Dn->card; d++) {
+		if (!combo_possible[d]) continue;
+		for (int k = 1; k <= M; k++)
+			col_map[ci++] = hash(Dn, Dn->combs[d], k) - 1;
+	}
+
+	/* rows: the M PC/CE rows of each possible combo below the top level,
+	 * plus its class rows that stay within the population */
+	int* rows = (int*)calloc(cardGk, sizeof(int));
+	int n_sub_rows = 0, row = 0;
+	for (d = 1; d <= Dn->card; d++) {
+		if (int_vecsubsum(Dn->combs[d-1], 0, r-1) >= M)
+			continue;
+		int dp = combo_possible[d-1];
+		for (int k = 0; k < M; k++) {
+			if (dp) rows[n_sub_rows++] = row;
+			row++;
+		}
+		for (s = 0; s < r-1; s++) {
+			if (dp && Dn->combs[d-1][s] + 1 <= qnm->N[s])
+				rows[n_sub_rows++] = row;
+			row++;
+		}
+	}
+
+	mpq_mat_t A = (mpq_mat_t)mpq_matzeros(n_sub_rows, n_poss_Gk);
+	for (int sr = 0; sr < n_sub_rows; sr++)
+		for (int j = 0; j < n_poss_Gk; j++)
+			mpq_set(A[sr][j], linsys->A11[rows[sr]][col_map[j]]);
+
+	int* perm = (int*)calloc(n_poss_Gk > 0 ? n_poss_Gk : 1, sizeof(int));
+	int singular = 0;
+	mpq_t tmp; mpq_init(tmp);
+	for (int col = 0; col < n_poss_Gk; col++) {
+		int piv = -1;
+		for (int rr = col; rr < n_sub_rows; rr++)
+			if (mpq_sgn(A[rr][col]) != 0) { piv = rr; break; }
+		if (piv < 0) {
+			/* Rank-deficient reachable sub-system: back-substituting
+			 * through the uneliminated columns would return an arbitrary
+			 * particular solution.  Report it as singular, as comommod does. */
+			if (debug_output) fprintf(stderr, "DEBUG r=%d: impossible-combo sub-system has no pivot in column %d\n", r, col);
+			singular = 1;
+			break;
+		}
+		perm[col] = piv;
+		if (piv != col)
+			for (int j = 0; j < n_poss_Gk; j++)
+				mpq_swap(A[col][j], A[piv][j]);
+		for (int rr = col + 1; rr < n_sub_rows; rr++) {
+			if (mpq_sgn(A[rr][col]) == 0) continue;
+			mpq_div(A[rr][col], A[rr][col], A[col][col]);   /* multiplier */
+			for (int j = col + 1; j < n_poss_Gk; j++) {
+				mpq_mul(tmp, A[rr][col], A[col][j]);
+				mpq_sub(A[rr][j], A[rr][j], tmp);
+			}
+		}
+	}
+	mpq_clear(tmp);
+
+	linsys->n_sub_rows = n_sub_rows;
+	linsys->n_poss_Gk = n_poss_Gk;
+	linsys->sub_col_map = col_map;
+	linsys->sub_rows = rows;
+	linsys->sub_perm = perm;
+	linsys->sub_LU = A;
+	linsys->sub_state = singular ? -1 : 1;
+}
+
 int comom_step(LS* linsys, combsrep* Dn, int r, int nr, mpq_vec_t g, mpq_vec_t G,
                mpq_vec_t b1, mpq_vec_t b1b, long int cardG, long int cardGk, bool debug_output)
 {
@@ -115,8 +205,22 @@ int comom_step(LS* linsys, combsrep* Dn, int r, int nr, mpq_vec_t g, mpq_vec_t G
 	mpq_mspvecmul(b1b,linsys->A12,G);
 	for(i=1;i<=cardGk;i++) mpq_sub(b1[i-1],b1[i-1],b1b[i-1]);
 
+	/* With impossible combos the reachable sub-system below overwrites every
+	 * Gk; the full solve is needed only for the non-filtered columns it reads. */
+	if (r >= 2 && linsys->sub_state == 0)
+		sub_factorize(linsys, Dn, r, cardGk, debug_output);
+	int sub_only = (r >= 2 && linsys->sub_state != 2 && linsys->n_nf_combos == 0);
+	mpq_vec_t b1_rhs = NULL;
+	if (sub_only) {
+		/* keep the RHS: b1 is not solved in place */
+		b1_rhs = (mpq_vec_t) mpq_vec(cardGk, 0, 1);
+		for (i = 0; i < cardGk; i++) mpq_set(b1_rhs[i], b1[i]);
+	}
+
 	/* compute Gk via augmented LU (non-filtered path), BTF, or direct LU */
-	if (linsys->n_nf_combos > 0) {
+	if (sub_only) {
+		/* nothing: solved on the reachable sub-system below */
+	} else if (linsys->n_nf_combos > 0) {
 		/* Overdetermined solve: original A11 rows + NF CE identity rows.
 		 * Build tall matrix and solve via GE. */
 		int M_val = qnm->M;
@@ -244,187 +348,84 @@ int comom_step(LS* linsys, combsrep* Dn, int r, int nr, mpq_vec_t g, mpq_vec_t G
 			return -1;
 	}
 
-	/* Fix impossible-combo contamination. */
-	if (r >= 2) {
-		/* Identify possible / impossible combos */
-		int has_impossible = 0;
-		int* combo_possible = (int*)calloc(Dn->card, sizeof(int));
-		int n_possible = 0;
-		for (d = 1; d <= Dn->card; d++) {
-			int is_imp = 0;
-			for (s = 0; s <= r-2; s++) {
-				if (Dn->combs[d-1][s] > qnm->N[s]) {
-					is_imp = 1; break;
-				}
-			}
-			combo_possible[d-1] = !is_imp;
-			if (!is_imp) n_possible++;
-			if (is_imp) has_impossible = 1;
+	/* Fix impossible-combo contamination: solve the reachable sub-system
+	 * (factorized once per class by sub_factorize) for the possible Gk. */
+	if (r >= 2 && linsys->sub_state != 2) {
+		if (linsys->sub_state < 0) {
+			if (b1_rhs) { for (i = 0; i < cardGk; i++) mpq_clear(b1_rhs[i]); free(b1_rhs); }
+			return -1;
 		}
+		int M = qnm->M;
+		int n_sub_rows = linsys->n_sub_rows, n_poss_Gk = linsys->n_poss_Gk;
+		int* combo_possible = linsys->sub_combo_possible;
+		int* col_map = linsys->sub_col_map;
+		mpq_mat_t LU = linsys->sub_LU;
 
-		if (has_impossible) {
-			int M = qnm->M;
-			int n_poss_Gk = n_possible * M;
-
-			/* Column mapping: sub-system col -> original A11 col */
-			int* col_map = (int*)calloc(n_poss_Gk, sizeof(int));
-			int ci = 0;
-			for (d = 0; d < Dn->card; d++) {
-				if (!combo_possible[d]) continue;
-				for (int k = 1; k <= M; k++)
-					col_map[ci++] = hash(Dn, Dn->combs[d], k) - 1;
-			}
-
-			/* Zero G at impossible positions */
-			for (d = 0; d < Dn->card; d++)
-				if (!combo_possible[d])
-					mpq_set_ui(G[d], 0, 1);
-
-			/* Recompute RHS = B1*g - A12*G  (G zeroed at impossible) */
-			mpq_vec_t b1_rhs = (mpq_vec_t) mpq_vec(cardGk, 0, 1);
-			mpq_vec_t a12g   = (mpq_vec_t) mpq_vec(cardGk, 0, 1);
+		/* RHS = B1*g - A12*G with G zeroed at impossible positions (done
+		 * above): b1_rhs when the full solve was skipped, else recomputed */
+		if (!b1_rhs) {
+			b1_rhs = (mpq_vec_t) mpq_vec(cardGk, 0, 1);
+			mpq_vec_t a12g = (mpq_vec_t) mpq_vec(cardGk, 0, 1);
 			b1_times_g(b1_rhs, linsys, g, nr, cardGk);
-			mpq_mspvecmul(a12g,   linsys->A12, G);
-			for (i = 0; i < cardGk; i++)
+			mpq_mspvecmul(a12g, linsys->A12, G);
+			for (i = 0; i < cardGk; i++) {
 				mpq_sub(b1_rhs[i], b1_rhs[i], a12g[i]);
+				mpq_clear(a12g[i]);
+			}
+			free(a12g);
+		}
 
-			/* Count included rows */
-			int* row_included = (int*)calloc(cardGk, sizeof(int));
-			int n_sub_rows = 0;
-			{
-				int row = 0;
-				for (d = 1; d <= Dn->card; d++) {
-					if (int_vecsubsum(Dn->combs[d-1], 0, r-1) >= M)
-						continue;
-					int dp = combo_possible[d-1];
-					for (int k = 0; k < M; k++) {
-						if (dp) { row_included[row] = 1; n_sub_rows++; }
-						row++;
-					}
-					for (s = 0; s < r-1; s++) {
-						if (dp && Dn->combs[d-1][s] + 1 <= qnm->N[s]) {
-							row_included[row] = 1;
-							n_sub_rows++;
-						}
-						row++;
+		mpq_t tmp; mpq_init(tmp);
+		mpq_vec_t b_sub = (mpq_vec_t) mpq_vec(n_sub_rows, 0, 1);
+		for (int sr = 0; sr < n_sub_rows; sr++) {
+			int orig_row = linsys->sub_rows[sr];
+			mpq_set(b_sub[sr], b1_rhs[orig_row]);
+			/* Subtract NF column contributions (augmented path) */
+			if (linsys->n_nf_combos > 0) {
+				for (int nj = 0; nj < linsys->n_nf_combos * M; nj++) {
+					int nf_col = linsys->nf_col_indices[nj];
+					if (mpq_sgn(linsys->A11[orig_row][nf_col]) != 0) {
+						mpq_mul(tmp, linsys->A11[orig_row][nf_col], b1[nf_col]);
+						mpq_sub(b_sub[sr], b_sub[sr], tmp);
 					}
 				}
-			}
-
-			/* Build sub-matrix and sub-RHS */
-			mpq_mat_t A_sub = (mpq_mat_t)mpq_matzeros(n_sub_rows, n_poss_Gk);
-			mpq_vec_t b_sub = (mpq_vec_t) mpq_vec(n_sub_rows, 0, 1);
-			{
-				int sr = 0;
-				for (int orig_row = 0; orig_row < cardGk; orig_row++) {
-					if (!row_included[orig_row]) continue;
-					for (int j = 0; j < n_poss_Gk; j++)
-						mpq_set(A_sub[sr][j],
-						        linsys->A11[orig_row][col_map[j]]);
-					mpq_set(b_sub[sr], b1_rhs[orig_row]);
-					/* Subtract NF column contributions (augmented path) */
-					if (linsys->n_nf_combos > 0) {
-						for (int nj = 0; nj < linsys->n_nf_combos * qnm->M; nj++) {
-							int nf_col = linsys->nf_col_indices[nj];
-							if (mpq_sgn(linsys->A11[orig_row][nf_col]) != 0) {
-								mpq_t nft; mpq_init(nft);
-								mpq_mul(nft, linsys->A11[orig_row][nf_col], b1[nf_col]);
-								mpq_sub(b_sub[sr], b_sub[sr], nft);
-								mpq_clear(nft);
-							}
-						}
-					}
-					sr++;
-				}
-			}
-
-			/* Gaussian elimination with partial pivoting */
-			int sub_singular = 0;
-			for (int col = 0; col < n_poss_Gk; col++) {
-				int piv = -1;
-				for (int row = col; row < n_sub_rows; row++) {
-					if (mpq_sgn(A_sub[row][col]) != 0)
-						{ piv = row; break; }
-				}
-				if (piv < 0) {
-					/* Rank-deficient reachable sub-system: back-
-					 * substituting through the uneliminated columns
-					 * would return an arbitrary particular solution.
-					 * Report it as singular, as comommod does. */
-					if (debug_output) fprintf(stderr, "DEBUG r=%d: impossible-combo sub-system has no pivot in column %d\n", r, col);
-					sub_singular = 1;
-					break;
-				}
-				if (piv != col) {
-					for (int j = 0; j < n_poss_Gk; j++)
-						mpq_swap(A_sub[col][j], A_sub[piv][j]);
-					mpq_swap(b_sub[col], b_sub[piv]);
-				}
-				for (int row = col + 1; row < n_sub_rows; row++) {
-					if (mpq_sgn(A_sub[row][col]) == 0) continue;
-					mpq_t fac; mpq_init(fac);
-					mpq_div(fac, A_sub[row][col], A_sub[col][col]);
-					for (int j = col; j < n_poss_Gk; j++) {
-						mpq_t tmp; mpq_init(tmp);
-						mpq_mul(tmp, fac, A_sub[col][j]);
-						mpq_sub(A_sub[row][j], A_sub[row][j], tmp);
-						mpq_clear(tmp);
-					}
-					mpq_t tmp; mpq_init(tmp);
-					mpq_mul(tmp, fac, b_sub[col]);
-					mpq_sub(b_sub[row], b_sub[row], tmp);
-					mpq_clear(tmp);
-					mpq_clear(fac);
-				}
-			}
-
-			/* Back-substitution */
-			mpq_vec_t x_sub = (mpq_vec_t) mpq_vec(n_poss_Gk, 0, 1);
-			for (int col = n_poss_Gk - 1; col >= 0; col--) {
-				if (mpq_sgn(A_sub[col][col]) == 0) {
-					mpq_set_ui(x_sub[col], 0, 1);
-					continue;
-				}
-				mpq_set(x_sub[col], b_sub[col]);
-				for (int j = col + 1; j < n_poss_Gk; j++) {
-					mpq_t tmp; mpq_init(tmp);
-					mpq_mul(tmp, A_sub[col][j], x_sub[j]);
-					mpq_sub(x_sub[col], x_sub[col], tmp);
-					mpq_clear(tmp);
-				}
-				mpq_div(x_sub[col], x_sub[col], A_sub[col][col]);
-			}
-
-			/* Copy solution back */
-			for (int j = 0; j < n_poss_Gk; j++)
-				mpq_set(b1[col_map[j]], x_sub[j]);
-			for (d = 0; d < Dn->card; d++)
-				if (!combo_possible[d])
-					for (int k = 1; k <= M; k++)
-						mpq_set_ui(b1[hash(Dn, Dn->combs[d], k) - 1], 0, 1);
-
-			/* Cleanup */
-			for (i = 0; i < n_sub_rows; i++) {
-				for (int j = 0; j < n_poss_Gk; j++)
-					mpq_clear(A_sub[i][j]);
-				free(A_sub[i]);
-			}
-			free(A_sub);
-			for (i = 0; i < n_sub_rows; i++) mpq_clear(b_sub[i]);
-			free(b_sub);
-			for (i = 0; i < n_poss_Gk; i++) mpq_clear(x_sub[i]);
-			free(x_sub);
-			for (i = 0; i < cardGk; i++) { mpq_clear(b1_rhs[i]); mpq_clear(a12g[i]); }
-			free(b1_rhs); free(a12g);
-			free(col_map);
-			free(row_included);
-			if (sub_singular) {
-				free(combo_possible);
-				return -1;
 			}
 		}
-		free(combo_possible);
+
+		/* forward: row swaps, then the unit lower multipliers */
+		for (int col = 0; col < n_poss_Gk; col++)
+			if (linsys->sub_perm[col] != col)
+				mpq_swap(b_sub[col], b_sub[linsys->sub_perm[col]]);
+		for (int col = 0; col < n_poss_Gk; col++) {
+			if (mpq_sgn(b_sub[col]) == 0) continue;
+			for (int row = col + 1; row < n_sub_rows; row++) {
+				if (mpq_sgn(LU[row][col]) == 0) continue;
+				mpq_mul(tmp, LU[row][col], b_sub[col]);
+				mpq_sub(b_sub[row], b_sub[row], tmp);
+			}
+		}
+		/* back-substitution on U, written into b1 */
+		for (int col = n_poss_Gk - 1; col >= 0; col--) {
+			for (int j = col + 1; j < n_poss_Gk; j++) {
+				if (mpq_sgn(LU[col][j]) == 0) continue;
+				mpq_mul(tmp, LU[col][j], b_sub[j]);
+				mpq_sub(b_sub[col], b_sub[col], tmp);
+			}
+			mpq_div(b_sub[col], b_sub[col], LU[col][col]);
+		}
+		mpq_clear(tmp);
+
+		for (int j = 0; j < n_poss_Gk; j++)
+			mpq_set(b1[col_map[j]], b_sub[j]);
+		for (d = 0; d < Dn->card; d++)
+			if (!combo_possible[d])
+				for (int k = 1; k <= M; k++)
+					mpq_set_ui(b1[hash(Dn, Dn->combs[d], k) - 1], 0, 1);
+
+		for (i = 0; i < n_sub_rows; i++) mpq_clear(b_sub[i]);
+		free(b_sub);
 	}
+	if (b1_rhs) { for (i = 0; i < cardGk; i++) mpq_clear(b1_rhs[i]); free(b1_rhs); }
 	return 0;
 }
 

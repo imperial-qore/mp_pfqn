@@ -59,6 +59,17 @@ typedef struct
 	int n_nf_combos;            /* number of non-filtered combos */
 	int* nf_combo_indices;      /* combo indices in Dn that are non-filtered [n_nf_combos] */
 	int* nf_col_indices;        /* A11 col indices for non-filtered Gk [n_nf_combos * M] */
+	/* Reachable sub-system when some combos are impossible (d_s > N_s for an
+	 * earlier class s).  It does not depend on n_r, so comom_step factorizes
+	 * it once per class (PA = LU, partial pivoting on the first nonzero) and
+	 * each step only transforms the right-hand side. */
+	int sub_state;              /* 0 = not built, 1 = factorized, 2 = no impossible combo, -1 = singular */
+	int n_sub_rows, n_poss_Gk;
+	int* sub_combo_possible;    /* [Dn->card] */
+	int* sub_col_map;           /* sub col -> A11 col [n_poss_Gk] */
+	int* sub_rows;              /* sub row -> A11 row, before pivoting [n_sub_rows] */
+	int* sub_perm;              /* row swapped with row col at elimination step col [n_poss_Gk] */
+	mpq_mat_t sub_LU;           /* [n_sub_rows x n_poss_Gk]: U on/above the diagonal, multipliers below */
 }LS;
 
 #include "profiling.h"
