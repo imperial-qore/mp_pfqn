@@ -1,5 +1,7 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
+#include <errno.h>
 #include <stdbool.h>
 #include <string.h>
 #include <math.h>
@@ -416,7 +418,7 @@ void generate_permutation(int* perm, int n, unsigned int seed) {
 /* sign = +1 adds the perturbation (mom's convention), sign = -1 subtracts it.
  * A demand of 0 is left at 0 under sign = -1, since a negative demand is not
  * a model; that entry then carries no perturbation error either way. */
-void apply_signed_perturbation_to_model(qnmodel* qnm, int perturbation_digit, int perturbation_seed, int sign, mpz_t scale_factor) {
+static int apply_signed_perturbation_to_model(qnmodel* qnm, int perturbation_digit, int perturbation_seed, int sign, mpz_t scale_factor) {
 	// Calculate scale factor: 10^d where d is the perturbation digit
 	mpz_set_ui(scale_factor, 10);
 	mpz_pow_ui(scale_factor, scale_factor, perturbation_digit);
@@ -433,6 +435,7 @@ void apply_signed_perturbation_to_model(qnmodel* qnm, int perturbation_digit, in
 			int zero = (mpz_sgn(qnm->L[i][j]) == 0);
 			mpz_mul(qnm->L[i][j], qnm->L[i][j], scale_factor);
 			if (sign > 0)          mpz_add_ui(qnm->L[i][j], qnm->L[i][j], perm[i]);
+			else if (!zero && mpz_cmp_ui(qnm->L[i][j], perm[i]) < 0) goto negative;
 			else if (!zero)        mpz_sub_ui(qnm->L[i][j], qnm->L[i][j], perm[i]);
 		}
 
@@ -440,19 +443,21 @@ void apply_signed_perturbation_to_model(qnmodel* qnm, int perturbation_digit, in
 		int zeroz = (mpz_sgn(qnm->Z[j]) == 0);
 		mpz_mul(qnm->Z[j], qnm->Z[j], scale_factor);
 		if (sign > 0)             mpz_add_ui(qnm->Z[j], qnm->Z[j], perm[qnm->M]);
+		else if (!zeroz && mpz_cmp_ui(qnm->Z[j], perm[qnm->M]) < 0) goto negative;
 		else if (!zeroz)          mpz_sub_ui(qnm->Z[j], qnm->Z[j], perm[qnm->M]);
 	}
 
 	free(perm);
-}
-
-void apply_perturbation_to_model(qnmodel* qnm, int perturbation_digit, int perturbation_seed, mpz_t scale_factor) {
-	apply_signed_perturbation_to_model(qnm, perturbation_digit, perturbation_seed, +1, scale_factor);
+	return 0;
+negative:
+	free(perm);
+	fprintf(stderr, "gmom: negative demand or think time in lower bound; increase the -p digit.\n");
+	return 1;
 }
 
 /* A completed gmom solve: everything downstream of the recursion (measures,
- * validation) works off this, so -b can run the recursion twice under two
- * perturbation seeds and bracket the two answers. */
+ * validation) works off this, so -b can run the recursion twice with opposite
+ * perturbation signs and bracket the two answers. */
 typedef struct {
 	qnmodel*  qn;
 	mpq_vec_t G0;     /* level 0 at N: G(N), G(N-1_s)            */
@@ -502,39 +507,43 @@ static int gmom_compute(char* model_file, int pdigit, int pseed, int psign,
 
 	mpz_t scale_factor; mpz_init_set_ui(scale_factor, 1);
 	int applied_digit = 0;
-	if (pdigit > 0) { apply_signed_perturbation_to_model(qn, pdigit, pseed, psign, scale_factor); applied_digit = pdigit; }
+	if (pdigit > 0) {
+		if (apply_signed_perturbation_to_model(qn, pdigit, pseed, psign, scale_factor)) return 1;
+		applied_digit = pdigit;
+	}
 
 	/* Init-time singularity screen (loading-only, one factorisation per
 	 * level).  If the recursion would hit a degenerate matrix, move the
 	 * offending class to the recursion position (its loadings then leave
 	 * the coefficient matrix); if no single-class reorder removes it, the
-	 * model is genuinely degenerate for gmom's basis. */
+	 * tested orders have all failed at this branching factor. */
 	int* cperm = (int*) malloc(R * sizeof(int));
 	for (i = 0; i < R; i++) cperm[i] = i;
 	/* Bmax = 1 uses the shared oracle (same matrices); larger Bmax adds
 	 * GCE rows and changes the levels, so it screens its own matrices */
-	if (bmax == 1 && unit_mi ? pfqn_recursion_singular(L, M, R) : gb_singular(L, M, R, bmax)) {
-		int fix = bmax == 1 && unit_mi ? pfqn_nonsingular_recclass(L, M, R) : gb_nonsingular_recclass(L, M, R, bmax);
-		if (fix < 0) {
-			if (no_perturb) {
-				/* exact-only probe (gmom --safe): report and fail rather
-				 * than degrade to a perturbed approximation */
-				if (!GM_IMAGE_QN) fprintf(stderr, "gmom: singular system under every class order and --no-perturb given; no exact answer\n");
-				return 1;
-			}
-			if (out_e && !force_perturb) {
-				fprintf(stderr, "gmom: model is singular under every class order (genuine loading degeneracy);\n  no exact G available. Use bin/ca or bin/gmom --safe, or -g/-t/-q with -p for a perturbed\n  approximation, or --force-perturb to print the perturbed rational anyway.\n");
-				return 1;
-			}
-			/* auto-perturb at digit 20 (as mom/comom do) for an approximate answer */
-			if (mpz_cmp_ui(scale_factor, 1) == 0) {
-				fprintf(stderr, "gmom: singular system; automatically applying perturbation at digit 20 (approximate result).\n");
-				apply_perturbation_to_model(qn, 20, pseed, scale_factor);
-				applied_digit = 20;
-				L = qn->L; Z = qn->Z; N = qn->N;
-			}
-			if (out_e) fprintf(stderr, "gmom: --force-perturb: the rational printed under -e is the EXACT G of the\n  PERTURBED model, not of the model as read.\n");
-		} else {
+	int fix;
+	for (;;) {
+		fix = bmax == 1 && unit_mi ? pfqn_nonsingular_recclass(L, M, R) : gb_nonsingular_recclass(L, M, R, bmax);
+		if (fix >= 0) break;
+		if (applied_digit > 0) {
+			fprintf(stderr, "gmom: perturbed model is still singular under all tested class orders. Try another seed or bin/gmom --safe.\n");
+			return 1;
+		}
+		if (no_perturb) {
+			if (!GM_IMAGE_QN) fprintf(stderr, "gmom: singular system under all tested class orders and --no-perturb given; no exact answer\n");
+			return 1;
+		}
+		if (out_e && !force_perturb) {
+			fprintf(stderr, "gmom: model is singular under all tested class orders.\n"
+			        "  Use bin/ca or bin/gmom --safe for exact G, or --force-perturb for a perturbed rational.\n");
+			return 1;
+		}
+		/* Check the new model too. A perturbation can preserve a dependence. */
+		fprintf(stderr, "gmom: singular system; automatically applying perturbation at digit 20 (approximate result).\n");
+		applied_digit = 20;
+		if (apply_signed_perturbation_to_model(qn, applied_digit, pseed, +1, scale_factor)) return 1;
+	}
+	if (fix != R-1) {
 		/* cperm[j] = original class placed at position j (fix goes last) */
 		int c = 0, j;
 		for (j = 0; j < R; j++) if (j != fix) cperm[c++] = j;
@@ -547,7 +556,6 @@ static int gmom_compute(char* model_file, int pdigit, int pseed, int psign,
 		for (j = 0; j < R; j++) { N2[j] = N[cperm[j]]; mpz_init_set(Z2[j], Z[cperm[j]]); }
 		L = L2; N = N2; Z = Z2;
 		qn->L = L2; qn->N = N2; qn->Z = Z2;   /* measures reads from qn */
-		}
 	}
 
 	/* Header in the default (no output flag) mode.  Printed off a view of
@@ -714,6 +722,7 @@ static int gmom_compute(char* model_file, int pdigit, int pseed, int psign,
 
 	/* ===================== output / validation ===================== */
 	if (validate) {
+		if (applied_digit > 0) fprintf(stderr, "gmom: validating the perturbed model.\n");
 		mpq_t ref; mpq_init(ref);
 		int total = 0, totbad = 0, sl;
 		for (i = 0; i < GT->n; i++) {
@@ -828,8 +837,8 @@ int progmom_main(int argc, char** argv);
 #ifndef MODIMAGE
 /* One exact-only gmom solve of a model in memory, exported in the
  * util/singular.h layout and in the original class order (the rational
- * counterpart of gmom_image below): 0 solved, 1 singular under every class
- * order.  ctx points to Bmax.  Used by --lld. */
+ * counterpart of gmom_image below): 0 solved, 1 singular for all tested class
+ * orders.  ctx points to Bmax.  Used by --lld. */
 #include "singular.h"
 #include "lld.h"
 static int gmom_sg_direct(qnmodel* q, mpq_t* out, void* ctx)
@@ -915,7 +924,17 @@ int main(int argc, char** argv)
 		else if (!strcmp(argv[i], "--validate")) validate = true;
 		else if (!strcmp(argv[i], "--bmax")) { if (i+1 < argc) bmax = atoi(argv[++i]); }
 		else if (!strcmp(argv[i], "-j")) { if (i+1 < argc) NTHREADS = atoi(argv[++i]); if (NTHREADS < 1) NTHREADS = 1; }
-		else if (!strcmp(argv[i], "-p")) { if (i+1 < argc) pdigit = atoi(argv[++i]); }
+		else if (!strcmp(argv[i], "-p")) {
+			char* end;
+			const char* arg = i+1 < argc ? argv[++i] : "";
+			errno = 0;
+			long digit = strtol(arg, &end, 10);
+			if (arg == end || *end || errno == ERANGE || digit < 0 || digit > INT_MAX) {
+				fprintf(stderr, "gmom: -p requires a nonnegative integer digit.\n");
+				return 1;
+			}
+			pdigit = (int)digit;
+		}
 		else if (!strcmp(argv[i], "-s") || !strcmp(argv[i], "--seed")) { if (i+1 < argc) pseed = atoi(argv[++i]); }
 		else if (argv[i][0] != '-') model_file = argv[i];
 	}
@@ -926,11 +945,11 @@ int main(int argc, char** argv)
 		printf("  matching the reference mbmom1.  --validate checks the whole\n");
 		printf("  basis against exact convolution of the augmented models.\n");
 		printf("  --bmax B          : maximum branching factor (default 1): a model with d\n");
-		printf("                      queues adds min(d,B) convolution equations and carries\n");
-		printf("                      basis level max(1,R-min(d,B)); B >= R-1 gives level 1\n");
+		printf("                      queues selects up to min(d,B) removal groups and uses\n");
+		printf("                      level max(1,r-min(d,B)) for r active classes and integer copies\n");
 		printf("  -j n              : threads, models with the same queue count in parallel\n");
 		printf("  -b, --bounds      : bracket a perturbed run by re-solving with a\n");
-		printf("                      second seed; requires -p (see gmom/README.md)\n");
+		printf("                      negative perturbation; requires -p (see gmom/README.md)\n");
 		printf("  --force-perturb   : allow the perturbed solve under -e (the printed\n");
 		printf("                      rational is then exact for the PERTURBED model)\n");
 		printf("  --safe            : always exact: gmom -X, then other class orders, then ca\n");
@@ -950,11 +969,21 @@ int main(int argc, char** argv)
 		return 1;
 	}
 
+	/* Explicit perturbation can make a singular system regular before the
+	 * rank check. Enforce the same opt-in as for automatic perturbation. */
+	if (out_e && pdigit > 0 && !force_perturb) {
+		fprintf(stderr, "gmom: -e with -p changes the model. Use --force-perturb for the perturbed rational.\n");
+		return 1;
+	}
 	if (!out_b) {
 		gmom_sol sol;
 		bool print_model = !(out_e || out_g || out_l || out_t || out_q || validate);
 		int rc = gmom_compute(model_file, pdigit, pseed, +1, out_e, force_perturb, no_perturb, validate, print_model, bmax, &sol);
 		if (rc) return rc == 2 ? 0 : rc;
+		if (out_e && mpz_cmp_ui(sol.scale, 1) > 0)
+			fprintf(stderr, "gmom: -e returns the rational for the perturbed model.\n");
+		if (print_model)
+			printf("========== gmom (generalized MoM, Bmax=%d) ==========\n", bmax);
 		gmom_measures(sol.qn, sol.G0, sol.G1, out_e, out_g, out_l, out_t, out_q, sol.cperm, sol.scale, NULL);
 		return 0;
 	}
@@ -1002,7 +1031,7 @@ int main(int argc, char** argv)
 
 #ifdef MODIMAGE
 /* Modular image (gmom --mod, modimg/): one exact-only gmom solve modulo p
- * (no perturbation: a model singular under every class order returns 1
+ * (no perturbation: a model singular for all tested orders returns 1
  * and the driver runs util/singular.h), exported in the util/singular.h
  * layout and in the original class order.  gmom_compute permutes classes
  * by replacing the model's arrays, so it gets a copy of the struct. */

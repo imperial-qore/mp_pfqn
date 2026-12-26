@@ -187,7 +187,6 @@ void gmom_measures(qnmodel* qn, mpq_vec_t G, mpq_vec_t Gk,
 			printf("\n");
 		}
 	} else {
-		printf("========== gmom (generalized MoM, b=1) ==========\n");
 		if (scaled) printf("(perturbed approximation)\n");
 		printf("G = %.15e\n", mpq_get_d(G0s));
 		printf("\nX (throughputs):\n");

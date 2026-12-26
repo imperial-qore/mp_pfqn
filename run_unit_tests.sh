@@ -123,19 +123,19 @@ detect_model_type() {
 # A solver's documented refusal of a model outside its domain (stderr):
 # reported as a skip, not an error, since there is nothing to compare.
 #   recal:   refuses a table it cannot allocate
-#   gmom:    no exact G on a model singular under every class order (its
+#   gmom:    no exact G on a model singular under all tested class orders (its
 #            unflagged run perturbs for -l/-t/-q; mom/comom/gcomom are exact)
 is_domain_refusal() {
     local solver_name=$1 errfile=$2
     case "$solver_name" in
         recal)   grep -q "Model may be too large" "$errfile" ;;
-        gmom)    grep -q "singular under every class order" "$errfile" ;;
+        gmom)    grep -Eq "singular( system)? under (all tested class orders|every class order)" "$errfile" ;;
         *)       return 1 ;;
     esac
 }
 SKIPPED=0
 
-# gmom --mod is exact on models singular for gmom's basis under every class order,
+# gmom --mod is exact on models singular for gmom's basis under all tested class orders,
 # but only through exact interpolation (a full CRT solve per perturbed model):
 # more than an hour on 10_diverse.  It is skipped, as outside its domain, on the
 # models where gmom itself can only perturb, decided once per model by gmom's
@@ -146,7 +146,7 @@ gmom_only_perturbs() {
     if [ -z "${GMOM_SINGULAR[$model]}" ]; then
         GMOM_SINGULAR[$model]=no
         timeout 900 ./bin/gmom -X -e "$model" > /dev/null 2> /tmp/regression_gmomprobe_$$.txt
-        grep -q "every class order" /tmp/regression_gmomprobe_$$.txt && GMOM_SINGULAR[$model]=yes
+        is_domain_refusal gmom /tmp/regression_gmomprobe_$$.txt && GMOM_SINGULAR[$model]=yes
         rm -f /tmp/regression_gmomprobe_$$.txt
     fi
     [ "${GMOM_SINGULAR[$model]}" == "yes" ]
@@ -281,7 +281,7 @@ run_regression_test() {
         fi
 
         if [ "$run_name" == "gmom_mod" ] && gmom_only_perturbs "$model"; then
-            echo -e "${YELLOW}SKIP: gmom --mod (singular for gmom under every class order)${NC}"
+            echo -e "${YELLOW}SKIP: gmom --mod (singular for gmom under all tested class orders)${NC}"
             SKIPPED=$((SKIPPED + 1))
             attempted=$((attempted + 1))
             continue

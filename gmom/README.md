@@ -12,6 +12,7 @@ and `bin/comom`.
 ```bash
 source ./setup-env.sh
 make -C gmom              # produces bin/gmom
+bash gmom/test_cli.sh     # exact and perturbed output checks
 ./bin/gmom models/09_asymmetric.qn --validate
 ./bin/gmom models/02_bottleneck.qn -e
 ```
@@ -26,7 +27,7 @@ With the default `--bmax 1` one queue is removed at a time along the prefix
 chain `1 -> 2 -> ... -> M`; larger Bmax branches into several sub-models
 per step (see "Branching factor" below).
 
-Per level the CE+PC system is overdetermined and is solved in exact
+At each level the system of CEs, PCs and GCEs is square or overdetermined. We solve it in exact
 rational arithmetic by normal equations `(A^T A) x = A^T b` (eq 8 of the
 paper), matching how the reference and `bin/comom --prob` solve it. The result
 is the moment **basis** `V{M,l}`, from which `gmom` recovers the plain
@@ -58,11 +59,11 @@ auto-perturbing models differ in the last printed digit only
 (`test_singular4` -t/-q, `test_singular6` -q): the digit-20 perturbation is
 below double precision, so the difference is one ulp. `06_large` (auto-perturbed)
 now finishes in 76 s at B = 1 and 1.8 s at B = M (was over 300 s), matching
-`bin/ca` to the printed digit; `12_expanded` (M = 3, R = 10) is singular under every class order at every
+`bin/ca` to the printed digit; `12_expanded` (M = 3, R = 10) is singular under all tested class orders at every
 Bmax (`-e` refuses), and its perturbed `-t` still exceeds 300 s at B = 1, 2, 3 = M.
 
 Extra GCEs can also restore rank: `07_mixed` (zero demands) is singular at
-B = 1 under every class order, but at B >= 2 it is solved exactly, `-e`, `-t`
+B = 1 under all tested class orders, but at B >= 2 it is solved exactly, `-e`, `-t`
 and `-q` bit-for-bit equal to `bin/ca`, and validates. `gmom --safe` still
 calls gmom at the default B = 1.
 
@@ -72,14 +73,14 @@ calls gmom at the default B = 1.
 and 4.2). A sub-model with `d` queues adds `B(d) = min{d, B}` general
 convolution expressions (GCEs, eq. 20), one for each of its last `B(d)`
 queues; each GCE ties the sub-model to the one with that queue removed.
-Every extra GCE lowers the basis level carried as unknowns, which is
+The basis level of the unknowns is
 `l(d) = max{1, r - B(d)}` while `r` classes are processed (Theorem 2). The
 default `B = 1` is the fixed-branching prefix chain the original gmom
-implemented (`l = R-1`); `B >= R-1` brings the full model to level 1, i.e.
-`M*R` unknowns. `R = 2` has `l = 1` for every `B`, so `--bmax` only changes
-anything from `R = 3` on.
+implemented (`l = R-1`); `min(M,B) >= R-1` brings the full model with integer multiplicities
+to level 1, i.e. `M*R` unknowns. At `R = 2` the level stays at 1, but changing
+`--bmax` still changes the removal rows and the number of sub-models.
 
-The price is the number of sub-models: those with `d` queues number
+For unit multiplicities the sub-models with `d` queues number
 `C(B(d+1)+M-d-1, M-d)` (the paper's `card(m(d))`), about `M^2/2` in all for
 `B = 2` and every non-empty subset of the queues (`2^M - 1`) for `B = M`. Each
 is solved at every population step, children before parents.
@@ -129,7 +130,7 @@ Implementation (`setupb.c`, the model tree in `main.c`):
   the downward pass started at level `l`.
 - The singularity screen tests every sub-model's matrix for every class
   count (`gb_singular`); `pfqn_sing.c` builds only the `B = 1` matrices, so it
-  is still used for `B = 1`.
+  is still used for `B = 1` with unit multiplicities.
 
 Every level matrix depends on the demands only, so its `A^T A` is formed
 and LU-factored once per (sub-model, class) and reused along the class
@@ -158,10 +159,11 @@ must not be, since the basis was built from the perturbed model.
   actually applied per class, via `printmodel_with_perturbation`, so a
   perturbed run is self-describing rather than only flagged on stderr. This
   covers the automatic digit-20 fallback as well as an explicit `-p`.
-- **`-e`** normally refuses on a genuinely singular model, since a perturbed
-  rational is not the exact `G`. `--force-perturb` prints it anyway, with a
-  stderr note that the rational is exact for the *perturbed* model; useful for
-  measuring the perturbation error against `bin/ca`.
+- **`-e`** rejects both explicit perturbation with `-p` and automatic
+  perturbation after the tested class orders fail. A perturbed rational
+  generally differs from the original `G`. `--force-perturb` allows that output
+  and identifies the perturbed model on stderr. Use this option to measure
+  perturbation error against `bin/ca`.
 - **`-b`** solves twice at the same digit and seed, once with `+eps` and once
   with `-eps`, and prints `midpoint [lower, upper] relhw`. `G` is a polynomial
   with non-negative coefficients in the demands, hence monotone in them, so
@@ -169,8 +171,12 @@ must not be, since the basis was built from the perturbed model.
   and `Q` are ratios of such polynomials and are not monotone in general, so
   their intervals are labelled as error indicators, not proven enclosures. A
   demand of `0` is left at `0` under `-eps`, since a negative demand is not a
-  model. This is a strict improvement on `mom -b`, which is still the stub it
-  announces ("bounds computation using dual perturbation is in development").
+  model. If subtraction would make a positive demand or think time negative,
+  the solver rejects the bracket. Increase the `-p` digit in this case.
+
+GMoM tests each perturbed system for singularity before factorization. If
+none of the tested class orders works, try another seed or use `--safe`
+without perturbation for an exact result.
 
 ```
 $ ./bin/gmom models/08_multiclass.qn -p 3 -b
@@ -182,8 +188,9 @@ exact `G = 4.766087716788053e+34`, inside the bracket as expected.
 
 `--validate` recomputes both slots of every sub-model at `N` (all replica
 combinations, all class decrements) by independent Buzen convolution of the
-corresponding replica-augmented model, and compares bit-for-bit. It passes
-on every in-scope non-singular model in `models/`, at B = 1, 2 and 3:
+corresponding replica-augmented model, and compares bit-for-bit.
+If a perturbation is in effect, validation identifies the changed model
+on stderr. Validation passes on every in-scope non-singular model in `models/`, at B = 1, 2 and 3:
 
 ```
                       entries (sub-models)
@@ -220,21 +227,17 @@ lcfs_3class   R=3      21 (2)     21 (3)     21 (3)
   so singularity is decided once at startup by factorizing each level's
   `A^T A`. If the recursion would go singular, gmom moves the offending
   class to the recursion position (its loadings then leave the coefficient
-  matrix) and solves in that order, un-permuting `X`/`Q` back; if no single
-  class reorder removes it, gmom falls back to perturbation (see below).
-  This replaces the old mid-recursion abort. NB the
-  oracle is exact for gmom's Bmax = 1 matrix (Bmax > 1 screens its own
-  matrices, `gb_singular`); mom/comom use a different basis
-  whose degeneracy is stronger, so they must probe their own matrix.
-- **Singular models.** Models whose MoM coefficient matrix is singular
-  (equal-loading / demand relations: `05_sparse`, `06_large`,
-  `08_multiclass`, the `test_singular*` family, ...) make the normal
-  equations singular, exactly as they make the `bin/mom` system singular.
-  `gmom` reports the singularity; `mom`, `mom --mod` and `comom --mod`
-  solve such models through the tiered fallback of `util/singular.h`,
-  which `gmom` does not use. This is the demand-related singularity of the
-  MoM system, not a defect of the port. (Confirmed by construction: 09's
-  demands validate; only specific demand relations are singular.)
+  matrix) and solves in that order. It restores the original class order
+  when printing `X` and `Q`. With unit multiplicities and `--bmax 1` we use
+  the shared oracle. Other cases use `gb_singular` for the actual model
+  tree and removal rows.
+- **Singular models.** The default search tries each class in the last
+  position and preserves the relative order of the other classes. If all
+  these choices fail, plain `-e` refuses the result. Other outputs may
+  use an automatic perturbation at digit 20. Use `-X` to disable this
+  fallback, or `--safe` to obtain an exact answer via additional class
+  orders and, if necessary, convolution. A different branching limit
+  changes the matrices and may also restore regularity.
 - **The reference's new-class shift is Z=0-only.** Between classes the
   reference initialises the new class by a cheap component shift, and the
   MATLAB explicitly `error('Z<>0')` on that path. That shift zeroes the
@@ -278,7 +281,7 @@ bit-for-bit against `bin/ca`.
 
 `gmom --mod` runs this same solver's source modulo word-size primes (compiled
 a second time against `modimg/zq_shim.h`), then combines the residues by CRT
-and rational reconstruction. The output is the same as without `--mod`. It never perturbs: a model singular under every class order goes to the exact fallback tiers instead.
+and rational reconstruction. The output is the same as without `--mod`. It never perturbs: a model singular under all tested class orders goes to the exact fallback tiers instead.
 Under `--mod`, `-j n` means worker processes over primes. `gmom --mod -h`
 lists the options of the mode, and `modimg/README.md` describes the
 construction.
